@@ -10,6 +10,14 @@ public struct ServiceResponse: Sendable {
         self.headers = headers
         self.data = data
     }
+
+    // The transport classifies the status before converting the response.
+    init(http: HTTPURLResponse, data: Data) {
+        let headers = http.allHeaderFields.reduce(into: [String: String]()) { fields, header in
+            fields["\(header.key)".lowercased()] = "\(header.value)"
+        }
+        self.init(status: http.statusCode, headers: headers, data: data)
+    }
 }
 
 extension ServiceResponse: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
