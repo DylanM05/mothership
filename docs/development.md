@@ -41,6 +41,7 @@ Keep API quirks inside the service client. Document the server version and the r
 - Store credentials in Keychain. Keep tokens out of URLs, logs, fixtures, and screenshots.
 - Check the service's identity before sending credentials. Send them only to addresses the user approved. Repeat the check when the network changes.
 - Keep certificate checks in place. Never send credentials over plain HTTP to a public address.
+- `SecretPolicy` provides an address and tunnel check for future transports. It does not send requests or verify service identity. Transports must call it before sending, including for credential-free probes.
 - Document each new external destination and what data leaves the device. Keep analytics and tracking off by default.
 - Ask for confirmation before destructive actions. If the connection drops after a command leaves the phone, check the result before offering a retry. Never replay an uncertain write automatically.
 
