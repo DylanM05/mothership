@@ -28,7 +28,13 @@ struct GuardedTransport: ServiceTransport {
     func send(_ request: ServiceRequest) async throws -> ServiceResponse {
         try permit.check()
         return try await RoutePermit.$active.withValue(permit) {
-            let response = try await base.send(request)
+            let response: ServiceResponse
+            do {
+                response = try await base.send(request)
+            } catch {
+                try permit.check()
+                throw error
+            }
             try permit.check()
             return response
         }

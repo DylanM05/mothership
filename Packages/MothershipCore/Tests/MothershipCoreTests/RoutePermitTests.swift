@@ -5,14 +5,14 @@ import Testing
 private actor ControlledTransport: ServiceTransport {
     private(set) var sends = 0
     private(set) var sawPermit = false
-    let hook: @Sendable () -> Void
+    let hook: @Sendable () throws -> Void
 
-    init(hook: @escaping @Sendable () -> Void = {}) { self.hook = hook }
+    init(hook: @escaping @Sendable () throws -> Void = {}) { self.hook = hook }
 
     func send(_ request: ServiceRequest) async throws -> ServiceResponse {
         sends += 1
         sawPermit = RoutePermit.active != nil
-        hook()
+        try hook()
         return ServiceResponse(status: 200, data: Data())
     }
 }
@@ -35,6 +35,28 @@ struct RoutePermitTests {
         let base = ControlledTransport { epoch.invalidate() }
         let transport = GuardedTransport(base: base, permit: .init(epoch: epoch, generation: try #require(epoch.current)))
         await #expect(throws: ServiceError.cancelled) { try await transport.send(.init(path: "/")) }
+    }
+
+    @Test(arguments: [false, true])
+    func thrownFailureChecksPermitAndRestoresTaskLocal(invalidate: Bool) async throws {
+        let epoch = RouteEpoch()
+        let outerEpoch = RouteEpoch()
+        let outer = RoutePermit(epoch: outerEpoch, generation: try #require(outerEpoch.current))
+        let permit = RoutePermit(epoch: epoch, generation: try #require(epoch.current))
+        let base = ControlledTransport {
+            #expect(RoutePermit.active?.generation == permit.generation)
+            if invalidate { epoch.invalidate() }
+            throw ServiceError.unreachable
+        }
+        let transport = GuardedTransport(base: base, permit: permit)
+        await RoutePermit.$active.withValue(outer) {
+            await #expect(throws: invalidate ? ServiceError.cancelled : .unreachable) {
+                try await transport.send(.init(path: "/"))
+            }
+            #expect(RoutePermit.active?.generation == outer.generation)
+        }
+        #expect(await base.sawPermit)
+        #expect(RoutePermit.active == nil)
     }
 
     @Test func freshPermitSucceedsAndScopesNestedSend() async throws {
