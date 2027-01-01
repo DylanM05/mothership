@@ -33,6 +33,10 @@ public enum AddressSafety: Equatable, Sendable {
         ip.count == 4 && ip[0] == 100 && (64...127).contains(ip[1])
     }
 
+    static func isTailscale(_ address: IPv6Address) -> Bool {
+        address.rawValue.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0])
+    }
+
     /// Require canonical dotted decimal so ambiguous numeric hosts stay untrusted.
     static func ipv4(_ text: String) -> [UInt8]? {
         guard text.first?.isNumber == true else { return nil }
@@ -63,8 +67,7 @@ public enum AddressSafety: Equatable, Sendable {
         if address.isLoopback || address.isLinkLocal { return .homeNetwork }
 
         // Match the Tailscale /48 before the broader unique-local range fc00::/7.
-        let bytes = address.rawValue
-        if bytes.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0]) { return .tailscale }
-        return bytes[0] & 0xfe == 0xfc ? .homeNetwork : .publicPlain
+        if isTailscale(address) { return .tailscale }
+        return address.rawValue[0] & 0xfe == 0xfc ? .homeNetwork : .publicPlain
     }
 }
