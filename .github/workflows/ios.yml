@@ -1,0 +1,31 @@
+name: iOS
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Test core and build iPhone app
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Show toolchain
+        run: xcodebuild -version
+      - name: Run offline tests
+        run: swift test --package-path Packages/MothershipCore
+      - name: Build for iOS Simulator
+        run: |
+          xcodebuild -project Mothership.xcodeproj -scheme Mothership \
+            -destination 'generic/platform=iOS Simulator' build
