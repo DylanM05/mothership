@@ -1,7 +1,7 @@
 import Foundation
 
 public enum ServiceError: Error, Equatable, Sendable {
-    case unreachable, cancelled, localNetworkBlocked
+    case unreachable, cancelled, localNetworkBlocked, redirectBlocked
     /// Credentials cannot be sent over public plain HTTP.
     case unencryptedPublic
     case tailscaleOff

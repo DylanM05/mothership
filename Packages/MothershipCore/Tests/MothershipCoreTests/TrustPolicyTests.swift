@@ -35,4 +35,42 @@ struct TrustPolicyTests {
         let destination = try #require(URL(string: to))
         #expect(TrustPolicy.allowsRedirect(from: source, to: destination) == allowed)
     }
+
+    @Test func redirectValidation() throws {
+        let source = try #require(URL(string: "https://nas/a"))
+        var request = URLRequest(url: try #require(URL(string: "https://NAS:443/b")))
+        request.setValue("example", forHTTPHeaderField: "X-Example")
+        var checks = 0
+        let result = try TrustPolicy.validateRedirect(request, from: source) { checks += 1 }
+        #expect(result == request)
+        #expect(result.value(forHTTPHeaderField: "X-Example") == "example")
+        #expect(checks == 1)
+
+        let other = URLRequest(url: try #require(URL(string: "https://another.example.invalid/")))
+        #expect(throws: ServiceError.redirectBlocked) {
+            try TrustPolicy.validateRedirect(other, from: source) { checks += 1 }
+        }
+        #expect(throws: ServiceError.redirectBlocked) {
+            try TrustPolicy.validateRedirect(request, from: nil) { checks += 1 }
+        }
+        request.url = nil
+        #expect(throws: ServiceError.redirectBlocked) {
+            try TrustPolicy.validateRedirect(request, from: source) { checks += 1 }
+        }
+        #expect(checks == 1)
+    }
+
+    @Test func redirectRecheckErrors() throws {
+        let url = try #require(URL(string: "https://nas/a"))
+        let request = URLRequest(url: url)
+        #expect(throws: ServiceError.tailscaleOff) {
+            try TrustPolicy.validateRedirect(request, from: url) { throw ServiceError.tailscaleOff }
+        }
+        #expect(throws: ServiceError.cancelled) {
+            try TrustPolicy.validateRedirect(request, from: url) { throw CancellationError() }
+        }
+        #expect(throws: ServiceError.cancelled) {
+            try TrustPolicy.validateRedirect(request, from: url) { throw URLError(.timedOut) }
+        }
+    }
 }

@@ -19,6 +19,15 @@ enum TrustPolicy {
         return source == destination
     }
 
+    static func validateRedirect(_ request: URLRequest, from: URL?, recheck: () throws -> Void) throws(ServiceError) -> URLRequest {
+        guard let from, let to = request.url, allowsRedirect(from: from, to: to) else {
+            throw .redirectBlocked
+        }
+        do { try recheck() }
+        catch { throw error as? ServiceError ?? .cancelled }
+        return request
+    }
+
     private static func origin(_ url: URL) -> (String, String, Int)? {
         guard let parts = try? AddressParser.validatedComponents(url.absoluteString),
               let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
