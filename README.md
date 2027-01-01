@@ -1,12 +1,16 @@
-# Mothership
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mothership-logo-dark.svg">
+    <img src="docs/assets/mothership-logo-light.svg" alt="Mothership" width="360">
+  </picture>
+</h1>
 
-Mothership is an iPhone app for monitoring and managing your homelab. It connects directly to the services you run. You bring your own servers and credentials.
+Mothership is an iPhone app for monitoring and managing your homelab. It connects directly to the services you run, with no separate Mothership account.
 
-## Project status
+> [!NOTE]
+> Mothership is in **early development**.
 
-We're bringing the existing app into this repository in stages so you can review each change alongside its tests and documentation. The first stage covers the licence and development process. There's no buildable app here yet.
-
-Follow the [pull requests](https://github.com/DylanM05/mothership/pulls) to see what's coming over. The [wiki source](docs/wiki/Home.md) covers how Mothership connects to your services.
+See the [wiki](docs/wiki/Home.md) to learn how Mothership connects to your services, or follow [open pull requests](https://github.com/DylanM05/mothership/pulls) to see what's in progress.
 
 ## Contributing
 
