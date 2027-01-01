@@ -44,7 +44,14 @@ struct AddressParserTests {
         #expect(url.absoluteString == "https://example.com/sonarr/series/show")
     }
 
+    @Test func bookmarkRejectsCredentials() {
+        #expect(throws: AddressProblem.containsPassword) {
+            try AddressParser.bookmark("https://user:password@nas/page")
+        }
+    }
+
     @Test(arguments: [
+        "https://nas%2Fother/page", "https://nas:65536/page", "https://[nas]/page",
         "nas", "https://nas/path?query=1", "https://nas/path#fragment",
         "https://nas/a%40b", "https://nas/a%3Fb", "https://nas/a\\b", "https://nas/bad%2"
     ])
