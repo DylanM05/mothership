@@ -19,7 +19,7 @@ public enum AddressSafety: Equatable, Sendable {
             guard host.hasSuffix("]"), let address = IPv6Address(String(host.dropFirst().dropLast())) else {
                 return .publicPlain
             }
-            return scheme == "https" ? .encrypted : classifyIPv6(Array(address.rawValue))
+            return scheme == "https" ? .encrypted : classifyIPv6(address)
         }
         if scheme == "https" { return .encrypted }
         if let ip = ipv4(host) { return classifyIPv4(ip) }
@@ -35,9 +35,11 @@ public enum AddressSafety: Equatable, Sendable {
 
     /// Require canonical dotted decimal so ambiguous numeric hosts stay untrusted.
     static func ipv4(_ text: String) -> [UInt8]? {
-        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard text.first?.isNumber == true else { return nil }
+        let parts = text.split(separator: ".", maxSplits: 4, omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
         let bytes = parts.compactMap { part in UInt8(part).flatMap { String($0) == part ? $0 : nil } }
-        return parts.count == 4 && bytes.count == 4 ? bytes : nil
+        return bytes.count == 4 ? bytes : nil
     }
 
     private static func validName(_ host: String) -> Bool {
@@ -57,12 +59,12 @@ public enum AddressSafety: Equatable, Sendable {
         }
     }
 
-    private static func classifyIPv6(_ bytes: [UInt8]) -> AddressSafety {
-        // Match the full Tailscale /48 before the broader unique-local range.
+    private static func classifyIPv6(_ address: IPv6Address) -> AddressSafety {
+        if address.isLoopback || address.isLinkLocal { return .homeNetwork }
+
+        // Match the Tailscale /48 before the broader unique-local range fc00::/7.
+        let bytes = address.rawValue
         if bytes.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0]) { return .tailscale }
-        if bytes == Array(repeating: 0, count: 15) + [1]
-            || bytes[0] & 0xfe == 0xfc
-            || (bytes[0] == 0xfe && bytes[1] & 0xc0 == 0x80) { return .homeNetwork }
-        return .publicPlain
+        return bytes[0] & 0xfe == 0xfc ? .homeNetwork : .publicPlain
     }
 }
