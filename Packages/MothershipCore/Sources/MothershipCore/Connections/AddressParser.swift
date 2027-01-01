@@ -39,7 +39,7 @@ public enum AddressParser {
         return value
     }
 
-    private static func validatedComponents(_ address: String) throws(AddressProblem) -> URLComponents {
+    static func validatedComponents(_ address: String) throws(AddressProblem) -> URLComponents {
         guard address.range(of: #"%(?![0-9A-Fa-f]{2})"#, options: .regularExpression) == nil,
               let parts = URLComponents(string: address),
               let host = parts.host, !host.isEmpty else { throw .invalid }
