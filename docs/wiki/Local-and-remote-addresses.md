@@ -1,0 +1,22 @@
+# Local and remote addresses
+
+A service can have two addresses that lead to the same server. Which one works depends on how your iPhone reaches your home network.
+
+## At home
+
+On your home Wi-Fi, you might use a local address like `https://server.home.arpa`. A name that works on your computer also needs to resolve on your phone. A guest Wi-Fi network can block access to other devices in the house.
+
+## Away from home
+
+A cellular connection usually has no route to a private home network. A VPN such as Tailscale can give your phone that route. If you already run an HTTPS reverse proxy, you can use its address and include any path prefix.
+
+Both addresses need to reach the same instance of the service. Two servers running the same software can hold different data.
+
+## Check your connection
+
+1. Turn off Wi-Fi on your phone to test the remote route.
+2. If you use a VPN, connect it.
+3. Open the service's web address in Safari. Leave credentials out of the URL.
+4. Check that you see the expected service and that the certificate is valid.
+
+A sign-in page confirms the browser can reach the service. Its API may still need a separate token or proxy rule.
