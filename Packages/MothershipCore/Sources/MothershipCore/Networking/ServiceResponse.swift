@@ -1,5 +1,12 @@
 import Foundation
 
+extension HTTPURLResponse {
+    func isAccepted(probe: Bool, challenge: Bool) -> Bool {
+        (200...299).contains(statusCode) || (probe && statusCode == 401) ||
+            ((probe || challenge) && statusCode == 409 && value(forHTTPHeaderField: "X-Transmission-Session-Id") != nil)
+    }
+}
+
 public struct ServiceResponse: Sendable {
     public let status: Int
     public let headers: [String: String]

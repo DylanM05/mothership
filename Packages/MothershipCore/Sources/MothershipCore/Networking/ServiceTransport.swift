@@ -32,7 +32,7 @@ public struct ServiceRequest: Sendable, Hashable {
 }
 
 /// A transport for exchanging requests and responses with a service.
-/// Responses outside the 200–299 range are thrown as errors.
+/// Implementations classify responses and may accept non-2xx statuses for protocol-specific exchanges.
 public protocol ServiceTransport: Sendable {
     func send(_ request: ServiceRequest) async throws -> ServiceResponse
 }
