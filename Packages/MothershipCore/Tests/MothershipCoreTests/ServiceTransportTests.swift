@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import MothershipCore
+import MothershipCore
 
 private struct ScriptedTransport: ServiceTransport {
     let script: @Sendable (ServiceRequest) throws -> ServiceResponse
@@ -21,9 +21,7 @@ private struct ScriptedTransport: ServiceTransport {
         ("get", false, false, false)
     ])
     func replayRules(method: String, readOnly: Bool, action: Bool, expected: Bool) {
-        var request = ServiceRequest(method: method, path: "/")
-        request.isReadOnlyRPC = readOnly
-        request.isAction = action
+        let request = ServiceRequest(method: method, path: "/", isReadOnlyRPC: readOnly, isAction: action)
         #expect(request.canReplay == expected)
     }
 
