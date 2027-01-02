@@ -10,4 +10,4 @@ Follow [Build and run](../development.md#build-and-run) to launch Mothership in 
 
 ## Plan your connections
 
-Read about [local and remote addresses](Local-and-remote-addresses.md) if you want to reach your homelab away from home. Setup instructions for individual services will appear here as their integrations land.
+Read about [local and remote addresses](Local-and-remote-addresses.md) if you want to reach your homelab away from home. Use the offline [Sonarr machine preview](Sonarr-machine-preview.md) to check how machine hosts, ports, HTTPS, base paths, and overrides resolve. Setup instructions for individual services will appear here as their integrations land.

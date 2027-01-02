@@ -411,4 +411,122 @@ struct MachineTests {
         #expect(connection.second?.url.absoluteString == "http://nas.tail1.ts.net:9000/sonarr")
         #expect(connection.second?.acceptedCertificate == nil)
     }
+
+    @Test func previewResolvesBothSlotsAndMatchesConnectionResolution() throws {
+        let machine = try Machine(
+            localInput: "https://192.168.1.10:8989/sonarr/series",
+            secondInput: "nas.tail1.ts.net:8989/settings"
+        )
+        let link = try MachineLink(
+            machineID: machine.id,
+            portInput: "8989",
+            usesHTTPS: false,
+            path: " /sonarr/ "
+        )
+        let preview = try #require(link.resolved(for: machine))
+        #expect(preview.hasAddress)
+        #expect(preview.local?.absoluteString == "http://192.168.1.10:8989/sonarr")
+        #expect(preview.second?.absoluteString == "http://nas.tail1.ts.net:8989/sonarr")
+
+        #expect(AddressSafety.classify(try #require(preview.local)) == .homeNetwork)
+        #expect(AddressSafety.classify(try #require(preview.second)) == .tailscale)
+
+        var connection = ServiceConnection(kind: .sonarr, name: "Sonarr", link: link)
+        connection.resolve(machine)
+        #expect(preview.local == connection.local?.url)
+        #expect(preview.second == connection.second?.url)
+
+        let otherMachine = Machine(name: "Other", local: "192.168.1.20", second: nil)
+        #expect(link.resolved(for: otherMachine) == nil)
+    }
+
+    @Test func previewSupportsOverrideDisableResetAndSafetyWarnings() throws {
+        let machine = try Machine(
+            localInput: "192.168.1.10",
+            secondInput: "nas.tail1.ts.net"
+        )
+
+        // Override local to plain public HTTP and remote to HTTPS.
+        let overridden = try MachineLink(
+            machineID: machine.id,
+            portInput: "8989",
+            usesHTTPS: false,
+            path: "/sonarr",
+            ownLocal: "http://sonarr.example.com:8989/sonarr",
+            ownSecond: "sonarr.example.com/sonarr"
+        )
+        let overriddenPreview = try #require(overridden.resolved(for: machine))
+        #expect(overriddenPreview.hasAddress)
+        #expect(overriddenPreview.local?.absoluteString == "http://sonarr.example.com:8989/sonarr")
+        #expect(overriddenPreview.second?.absoluteString == "https://sonarr.example.com/sonarr")
+        #expect(AddressSafety.classify(try #require(overriddenPreview.local)) == .publicPlain)
+        #expect(AddressSafety.classify(try #require(overriddenPreview.second)) == .encrypted)
+
+        // Disable local slot with blank override; remote stays inherited.
+        let localDisabled = try MachineLink(
+            machineID: machine.id,
+            portInput: "8989",
+            usesHTTPS: true,
+            path: "sonarr",
+            ownLocal: "   ",
+            ownSecond: nil
+        )
+        let localDisabledPreview = try #require(localDisabled.resolved(for: machine))
+        #expect(localDisabledPreview.hasAddress)
+        #expect(localDisabledPreview.local == nil)
+        #expect(localDisabledPreview.second?.absoluteString == "https://nas.tail1.ts.net:8989/sonarr")
+        #expect(AddressSafety.classify(try #require(localDisabledPreview.second)) == .encrypted)
+
+        // Disable both slots: no resolved address remains.
+        let bothDisabled = try MachineLink(
+            machineID: machine.id,
+            portInput: "8989",
+            usesHTTPS: false,
+            path: "",
+            ownLocal: "",
+            ownSecond: "   "
+        )
+        let bothDisabledPreview = try #require(bothDisabled.resolved(for: machine))
+        #expect(!bothDisabledPreview.hasAddress)
+        #expect(bothDisabledPreview.local == nil)
+        #expect(bothDisabledPreview.second == nil)
+
+        // Reset both overrides to nil: both inherit from the machine again.
+        let reset = try MachineLink(
+            machineID: machine.id,
+            portInput: "8989",
+            usesHTTPS: false,
+            path: "",
+            ownLocal: nil,
+            ownSecond: nil
+        )
+        let resetPreview = try #require(reset.resolved(for: machine))
+        #expect(resetPreview.hasAddress)
+        #expect(resetPreview.local?.absoluteString == "http://192.168.1.10:8989")
+        #expect(resetPreview.second?.absoluteString == "http://nas.tail1.ts.net:8989")
+    }
+
+    @Test func previewRejectsInvalidMachineAndLinkInputs() {
+        #expect(throws: AddressProblem.empty) {
+            try Machine(localInput: "   ", secondInput: "")
+        }
+        #expect(throws: AddressProblem.containsPassword) {
+            try Machine(localInput: "http://user:pass@192.168.1.10:8989", secondInput: "")
+        }
+        #expect(throws: AddressProblem.unsupportedScheme) {
+            try Machine(localInput: "ftp://192.168.1.10", secondInput: "")
+        }
+        #expect(throws: AddressProblem.invalid) {
+            try MachineLink(machineID: UUID(), portInput: "0")
+        }
+        #expect(throws: AddressProblem.invalid) {
+            try MachineLink(machineID: UUID(), portInput: "8989", path: "/sonarr/../admin")
+        }
+        #expect(throws: AddressProblem.containsPassword) {
+            try MachineLink(machineID: UUID(), portInput: "8989", ownLocal: "https://user:pass@sonarr.example.com")
+        }
+        #expect(throws: AddressProblem.invalid) {
+            try MachineLink(machineID: UUID(), portInput: "8989", ownSecond: "sonarr.example.com:70000")
+        }
+    }
 }

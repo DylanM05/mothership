@@ -171,6 +171,16 @@ public struct MachineLink: Codable, Hashable, Sendable {
         return parts
     }
 
+    /// Resolves both slots against `machine` without mutating any connection.
+    /// Returns `nil` when `machineID` does not match `machine.id`.
+    public func resolved(for machine: Machine) -> MachineLinkPreview? {
+        guard machineID == machine.id else { return nil }
+        return MachineLinkPreview(
+            local: address(override: ownLocal, host: machine.local, previous: nil)?.url,
+            second: address(override: ownSecond, host: machine.second, previous: nil)?.url
+        )
+    }
+
     fileprivate func address(override: String?, host: String?, previous: ServiceAddress?) -> ServiceAddress? {
         let destination: URL?
         if let override {
@@ -180,6 +190,21 @@ public struct MachineLink: Codable, Hashable, Sendable {
         }
         guard let destination else { return nil }
         return previous?.url == destination ? previous : ServiceAddress(url: destination)
+    }
+}
+
+/// Preview of the resolved local and remote URLs for a machine link.
+public struct MachineLinkPreview: Equatable, Sendable {
+    public let local: URL?
+    public let second: URL?
+
+    public init(local: URL?, second: URL?) {
+        self.local = local
+        self.second = second
+    }
+
+    public var hasAddress: Bool {
+        local != nil || second != nil
     }
 }
 
