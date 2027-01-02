@@ -69,8 +69,8 @@ struct DeviceCacheTests {
         try await first.storeData(blob, name: "one", connection: a)
         try await first.storeData(blob, name: "two", connection: a)
         let folder = root.appending(path: a.uuidString)
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: folder.appending(path: "one").path)
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2)], ofItemAtPath: folder.appending(path: "two").path)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: folder.appending(path: DeviceCache.filename("one")).path)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2)], ofItemAtPath: folder.appending(path: DeviceCache.filename("two")).path)
         let unrelated = root.appending(path: "unrelated")
         try Data([7]).write(to: unrelated)
 
@@ -97,8 +97,8 @@ struct DeviceCacheTests {
         try await cache.storeData(Data("x".utf8), name: "bad", connection: a)
         try await cache.storeData(Data("1".utf8), name: "good", connection: a)
         let folder = root.appending(path: a.uuidString)
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: folder.appending(path: "bad").path)
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2)], ofItemAtPath: folder.appending(path: "good").path)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: folder.appending(path: DeviceCache.filename("bad")).path)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2)], ofItemAtPath: folder.appending(path: DeviceCache.filename("good")).path)
         let restarted = DeviceCache(root: root, limit: 2)
         #expect(await restarted.load(Int.self, name: "bad", connection: a) == nil)
         try await restarted.storeData(Data("2".utf8), name: "new", connection: a)
@@ -112,8 +112,8 @@ struct DeviceCacheTests {
         try await first.storeData(Data([1, 2]), name: "older", connection: a)
         try await first.storeData(Data([3, 4]), name: "newer", connection: a)
         let folder = root.appending(path: a.uuidString)
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: folder.appending(path: "older").path)
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2)], ofItemAtPath: folder.appending(path: "newer").path)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: folder.appending(path: DeviceCache.filename("older")).path)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2)], ofItemAtPath: folder.appending(path: DeviceCache.filename("newer")).path)
         let restarted = DeviceCache(root: root, limit: 3)
         try await restarted.storeData(Data([5]), name: "newer", connection: a)
         #expect(await restarted.data("older", connection: a) == Data([1, 2]))
@@ -124,7 +124,7 @@ struct DeviceCacheTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let cache = DeviceCache(root: root, limit: 2)
         try await cache.storeData(Data([1, 2]), name: "purged", connection: a)
-        try FileManager.default.removeItem(at: root.appending(path: a.uuidString).appending(path: "purged"))
+        try FileManager.default.removeItem(at: root.appending(path: a.uuidString).appending(path: DeviceCache.filename("purged")))
         try await cache.storeData(Data([3, 4]), name: "new", connection: a)
         #expect(await cache.data("new", connection: a) == Data([3, 4]))
     }
@@ -140,6 +140,36 @@ struct DeviceCacheTests {
         try await restarted.storeData(Data([5, 6]), name: "new", connection: b)
         #expect(await restarted.data("kept", connection: b) == Data([3, 4]))
         #expect(await restarted.data("new", connection: b) == Data([5, 6]))
+    }
+
+    @Test func caseDistinctNamesRemainIndependent() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = DeviceCache(root: root, limit: 2)
+        try await cache.storeData(Data([1]), name: "item", connection: a)
+        try await cache.storeData(Data([2]), name: "ITEM", connection: a)
+        #expect(await cache.data("item", connection: a) == Data([1]))
+        #expect(await cache.data("ITEM", connection: a) == Data([2]))
+    }
+
+    @Test func purgedNewerEntryIsReconciledBeforeEviction() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = DeviceCache(root: root, limit: 2)
+        try await cache.storeData(Data([1]), name: "old", connection: a)
+        try await cache.storeData(Data([2]), name: "new", connection: a)
+        try FileManager.default.removeItem(at: root.appending(path: a.uuidString).appending(path: DeviceCache.filename("new")))
+        try await cache.storeData(Data([3]), name: "third", connection: a)
+        #expect(await cache.data("old", connection: a) == Data([1]))
+    }
+
+    @Test func failedStagingPreservesExistingFiles() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = DeviceCache(root: root, limit: 1)
+        try await first.storeData(Data([1]), name: "old", connection: a)
+        let failing = DeviceCache(root: root, limit: 1, stage: { _, _ in throw DeviceCache.CacheError.unavailable })
+        await #expect(throws: DeviceCache.CacheError.unavailable) {
+            try await failing.storeData(Data([2]), name: "new", connection: a)
+        }
+        #expect(await failing.data("old", connection: a) == Data([1]))
     }
 
 }

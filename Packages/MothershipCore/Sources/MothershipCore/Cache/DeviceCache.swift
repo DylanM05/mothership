@@ -1,4 +1,6 @@
 import Foundation
+import CryptoKit
+import Darwin
 
 /// Local library data and artwork for offline viewing. Never store credentials here.
 /// Supply a dedicated, trusted local cache directory as the root.
@@ -15,6 +17,7 @@ public actor DeviceCache {
 
     private let root: URL
     private let limit: Int
+    private let stage: @Sendable (Data, URL) throws -> Void
     private struct Entry { var size: Int; var used: Date }
     private var entries: [URL: Entry]?
     private var usage = 0
@@ -23,6 +26,13 @@ public actor DeviceCache {
     public init(root: URL, limit: Int = 300 << 20) {
         self.root = root
         self.limit = max(0, limit)
+        self.stage = { try $0.write(to: $1, options: Self.writing) }
+    }
+
+    init(root: URL, limit: Int, stage: @escaping @Sendable (Data, URL) throws -> Void) {
+        self.root = root
+        self.limit = max(0, limit)
+        self.stage = stage
     }
 
     public func store<T: Encodable & Sendable>(_ value: T, as name: String, connection: UUID) throws {
@@ -70,13 +80,23 @@ public actor DeviceCache {
             try FileManager.default.createDirectory(at: folder(connection), withIntermediateDirectories: true)
             guard safeFolder(connection), !isSymbolicLink(file(name, connection)) else { throw CacheError.unavailable }
             if entries == nil { try scan() }
+            let staged = root.appending(path: ".staged-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: staged) }
+            try stage(data, staged)
             let target = file(name, connection)
             let oldSize = entries?[target]?.size ?? 0
+            if usage - oldSize > limit - data.count, let current = entries {
+                for (url, entry) in current where !FileManager.default.fileExists(atPath: url.path) {
+                    usage -= entry.size
+                    entries?.removeValue(forKey: url)
+                }
+            }
+            let replacementSize = entries?[target]?.size ?? 0
             let older: ((key: URL, value: Entry), (key: URL, value: Entry)) -> Bool = {
                 $0.value.used == $1.value.used ? $0.key.path < $1.key.path : $0.value.used < $1.value.used
             }
             var remaining: [(key: URL, value: Entry)]?
-            while usage - oldSize > limit - data.count {
+            while usage - replacementSize > limit - data.count {
                 let victim: (key: URL, value: Entry)?
                 if remaining != nil {
                     victim = remaining?.popLast()
@@ -93,12 +113,12 @@ public actor DeviceCache {
                 }
                 usage -= victim.value.size
                 entries?.removeValue(forKey: victim.key)
-                if remaining == nil && usage - oldSize > limit - data.count {
+                if remaining == nil && usage - replacementSize > limit - data.count {
                     remaining = entries?.filter { $0.key != target }.sorted { older($1, $0) }
                 }
             }
-            try data.write(to: target, options: Self.writing)
-            usage = usage - oldSize + data.count
+            guard rename(staged.path, target.path) == 0 else { throw CacheError.unavailable }
+            usage = usage - replacementSize + data.count
             entries?[target] = Entry(size: data.count, used: Date())
         } catch {
             entries = nil
@@ -170,6 +190,9 @@ public actor DeviceCache {
 
     private func safeFolder(_ connection: UUID) -> Bool { !isSymbolicLink(folder(connection)) }
     private func folder(_ connection: UUID) -> URL { root.appending(path: connection.uuidString) }
+    static func filename(_ name: String) -> String {
+        SHA256.hash(data: Data(name.precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
     private func canonical(_ url: URL) -> URL { URL(fileURLWithPath: url.standardizedFileURL.path, isDirectory: false) }
-    private func file(_ name: String, _ connection: UUID) -> URL { canonical(folder(connection).appending(path: name)) }
+    private func file(_ name: String, _ connection: UUID) -> URL { canonical(folder(connection).appending(path: Self.filename(name))) }
 }
