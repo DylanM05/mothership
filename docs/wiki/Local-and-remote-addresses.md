@@ -20,3 +20,9 @@ Both addresses need to reach the same instance of the service. Two servers runni
 4. Check that you see the expected service and that the certificate is valid.
 
 A sign-in page confirms the browser can reach the service. Its API may still need a separate token or proxy rule.
+
+The Sonarr status integration supports Sonarr v4 and later. Once a connection has
+been approved and its service identity verified, it sends the API key to that
+Sonarr address to read `/api/v3/system/status`. The response identifies the
+application and its version. The status check does not verify an address before
+sending the key; the connection transport must do that first.
