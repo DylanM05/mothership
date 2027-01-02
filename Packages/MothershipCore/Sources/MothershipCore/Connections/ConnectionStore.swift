@@ -1,0 +1,117 @@
+import Foundation
+
+public enum ConnectionStoreError: Error, Equatable, Sendable {
+    case corruptStorage
+    case invalidAddress
+}
+
+/// Connection metadata is kept in defaults; credentials and their destination binding stay in Keychain.
+public final class ConnectionStore: @unchecked Sendable {
+    private static let key = "connections.v1"
+    private static let machinesKey = "machines.v1"
+    private let defaults: UserDefaults
+    private let keychain: any KeychainStoring
+    private let lock = NSLock()
+
+    public init(defaults: UserDefaults, keychain: any KeychainStoring) {
+        self.defaults = defaults
+        self.keychain = keychain
+    }
+
+    public func all() -> [ServiceConnection] { lock.withLock { (try? read(Self.key)) ?? [] } }
+
+    /// Passing nil credentials preserves the existing secret and its approved destinations.
+    public func save(_ connection: ServiceConnection, credentials: ServiceCredentials?) throws {
+        try lock.withLock {
+            var list: [ServiceConnection] = try read(Self.key)
+            guard Self.valid(connection) else { throw ConnectionStoreError.invalidAddress }
+            if let index = list.firstIndex(where: { $0.id == connection.id }) {
+                list[index] = connection
+            } else {
+                list.append(connection)
+            }
+            let data = try JSONEncoder().encode(list)
+            if var credentials {
+                credentials.approved = ApprovedDestinations(connection)
+                try keychain.save(credentials, for: connection.id)
+            }
+            defaults.set(data, forKey: Self.key)
+        }
+    }
+
+    func boundCredentials(for id: UUID) throws -> ServiceCredentials? { try keychain.load(for: id) }
+
+    public func credentials(for id: UUID) throws -> ServiceCredentials? {
+        var credentials = try boundCredentials(for: id)
+        credentials?.approved = nil
+        return credentials
+    }
+
+    public func delete(_ id: UUID) throws {
+        try lock.withLock {
+            let list: [ServiceConnection] = try read(Self.key)
+            let data = try JSONEncoder().encode(list.filter { $0.id != id })
+            try keychain.delete(for: id)
+            defaults.set(data, forKey: Self.key)
+        }
+    }
+
+    public func reorder(_ ids: [UUID]) throws {
+        try lock.withLock {
+            let list: [ServiceConnection] = try read(Self.key)
+            var seen = Set<UUID>()
+            let moved = ids.compactMap { id -> ServiceConnection? in
+                guard seen.insert(id).inserted else { return nil }
+                return list.first { $0.id == id }
+            }
+            try write(moved + list.filter { !seen.contains($0.id) }, key: Self.key)
+        }
+    }
+
+    public func machines() -> [Machine] { lock.withLock { (try? read(Self.machinesKey)) ?? [] } }
+
+    public func saveMachines(_ machines: [Machine]) throws {
+        try lock.withLock {
+            let _: [Machine] = try read(Self.machinesKey)
+            guard machines.allSatisfy({ Self.validHost($0.local) && Self.validHost($0.second) }) else {
+                throw ConnectionStoreError.invalidAddress
+            }
+            try write(machines, key: Self.machinesKey)
+        }
+    }
+
+    private func read<T: Decodable>(_ key: String) throws -> [T] {
+        guard let value = defaults.object(forKey: key) else { return [] }
+        guard let data = value as? Data, let list = try? JSONDecoder().decode([T].self, from: data) else {
+            throw ConnectionStoreError.corruptStorage
+        }
+        return list
+    }
+
+    private func write<T: Encodable>(_ list: [T], key: String) throws {
+        defaults.set(try JSONEncoder().encode(list), forKey: key)
+    }
+
+    private static func validURL(_ url: URL) -> Bool {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              (try? AddressParser.bookmark(url.absoluteString)) != nil else { return false }
+        return true
+    }
+
+    private static func validHost(_ host: String?) -> Bool {
+        guard let host, !host.isEmpty else { return true }
+        guard let parts = try? AddressParser.validatedComponents("http://" + host),
+              parts.port == nil, parts.path.isEmpty, parts.query == nil, parts.fragment == nil else { return false }
+        return true
+    }
+
+    private static func valid(_ connection: ServiceConnection) -> Bool {
+        guard [connection.local, connection.second].compactMap({ $0 }).allSatisfy({ validURL($0.url) }) else { return false }
+        guard let link = connection.link else { return true }
+        guard !link.path.contains("?") && !link.path.contains("#") && !link.path.contains("@") else { return false }
+        return [link.ownLocal, link.ownSecond].compactMap { $0 }.allSatisfy {
+            $0.isEmpty || (URL(string: $0).map(validURL) ?? false)
+        }
+    }
+}
