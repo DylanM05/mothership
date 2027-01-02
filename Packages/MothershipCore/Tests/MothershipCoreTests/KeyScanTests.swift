@@ -60,6 +60,7 @@ import Testing
         // Fragments after '#' are ignored in URL/token context while headings and keys before '#' are preserved.
         #expect(format.keys(in: ["https://server.local/api?token=other#\(sample)"]).isEmpty)
         #expect(format.keys(in: ["https://server.local/api#\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api #\(sample)"]).isEmpty)
         #expect(format.keys(in: ["https://server.local/api?#\(sample)"]).isEmpty)
         #expect(format.keys(in: ["https://server.local/api?token=other #\(sample)"]).isEmpty)
         #expect(format.keys(in: ["token=other #\(sample)"]).isEmpty)

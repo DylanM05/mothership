@@ -157,7 +157,7 @@ public struct KeyFormat: Sendable {
                     result.append(.word(token))
                 }
             } else {
-                if token.contains("://") {
+                if token.hasPrefix("//") {
                     terminatesOnHash = true
                 }
                 result.append(.word(token))
