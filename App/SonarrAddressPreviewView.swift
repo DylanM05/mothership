@@ -88,23 +88,25 @@ struct SonarrAddressPreviewView: View {
                     Text(url.absoluteString)
                         .font(.footnote.monospaced())
                         .privacySensitive()
-                    Text("Drops recognized page paths (e.g. /settings), queries, and fragments. Check the path prefix.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Check the path prefix. Known page paths, queries and fragments are removed.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if let suggestedURL = SonarrAddressPreview.suggestedDefaultPortURL(for: url) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Button("Use port \(SonarrAddressPreview.defaultPort)") {
+                        Button("Use port \(String(SonarrAddressPreview.defaultPort))") {
                             text.wrappedValue = suggestedURL.absoluteString
                         }
                         .buttonStyle(.borderless)
                         .font(.subheadline.weight(.medium))
 
-                        Text("Replaces this field with \(suggestedURL.absoluteString), dropping recognized page paths, queries, and fragments.")
+                        Text("Replaces this field with the inferred base URL on port \(String(SonarrAddressPreview.defaultPort)).")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .privacySensitive()
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
