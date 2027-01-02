@@ -17,6 +17,8 @@ The Sonarr machine preview is an offline form for checking how Mothership combin
 - **Per-slot source**: Choose **Follow machine** to inherit the machine host, or **Override** to enter a custom address for that slot. A blank override disables the slot. Use **Reset to machine address** to inherit again.
 - **Resolved URL requirement**: At least one slot must resolve to a valid URL.
 
+The preview highlights each invalid field and hides both URLs until you fix the field errors.
+
 ## Privacy and safety
 
 - Do not enter credentials, API keys, or secrets—including in paths.

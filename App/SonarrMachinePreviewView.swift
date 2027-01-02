@@ -142,7 +142,13 @@ struct SonarrMachinePreviewView: View {
                     resolvedURL: evaluation.preview?.second
                 )
 
-                if evaluation.missingResolvedAddress {
+                if evaluation.hasFieldProblems {
+                    Section {
+                        Text("Fix the highlighted fields to preview the addresses.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if evaluation.missingResolvedAddress {
                     Section {
                         warningRow(
                             title: "At least one resolved address is required",
