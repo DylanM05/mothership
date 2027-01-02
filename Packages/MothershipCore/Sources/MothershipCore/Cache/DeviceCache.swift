@@ -1,6 +1,5 @@
 import Foundation
 import CryptoKit
-import Darwin
 
 /// Local library data and artwork for offline viewing. Never store credentials here.
 /// Supply a dedicated, trusted local cache directory as the root.
@@ -17,22 +16,15 @@ public actor DeviceCache {
 
     private let root: URL
     private let limit: Int
-    private let stage: @Sendable (Data, URL) throws -> Void
     private struct Entry { var size: Int; var used: Date }
     private var entries: [URL: Entry]?
+    private var directories: [String: Date] = [:]
     private var usage = 0
     private var retired: Set<UUID> = []
 
     public init(root: URL, limit: Int = 300 << 20) {
         self.root = root
         self.limit = max(0, limit)
-        self.stage = { try $0.write(to: $1, options: Self.writing) }
-    }
-
-    init(root: URL, limit: Int, stage: @escaping @Sendable (Data, URL) throws -> Void) {
-        self.root = root
-        self.limit = max(0, limit)
-        self.stage = stage
     }
 
     public func store<T: Encodable & Sendable>(_ value: T, as name: String, connection: UUID) throws {
@@ -80,50 +72,51 @@ public actor DeviceCache {
             try FileManager.default.createDirectory(at: folder(connection), withIntermediateDirectories: true)
             guard safeFolder(connection), !isSymbolicLink(file(name, connection)) else { throw CacheError.unavailable }
             if entries == nil { try scan() }
-            let staged = root.appending(path: ".staged-\(UUID().uuidString)")
-            defer { try? FileManager.default.removeItem(at: staged) }
-            try stage(data, staged)
             let target = file(name, connection)
-            let oldSize = entries?[target]?.size ?? 0
-            if usage - oldSize > limit - data.count, let current = entries {
-                for (url, entry) in current where !FileManager.default.fileExists(atPath: url.path) {
-                    usage -= entry.size
-                    entries?.removeValue(forKey: url)
-                }
+            if usage - (entries?[target]?.size ?? 0) > limit - data.count {
+                if directories.contains(where: { directoryDate($0.key) != $0.value }) { try scan() }
             }
-            let replacementSize = entries?[target]?.size ?? 0
-            let older: ((key: URL, value: Entry), (key: URL, value: Entry)) -> Bool = {
-                $0.value.used == $1.value.used ? $0.key.path < $1.key.path : $0.value.used < $1.value.used
-            }
-            var remaining: [(key: URL, value: Entry)]?
-            while usage - replacementSize > limit - data.count {
-                let victim: (key: URL, value: Entry)?
-                if remaining != nil {
-                    victim = remaining?.popLast()
-                } else {
-                    victim = entries?.lazy.filter { $0.key != target }.min(by: older)
-                }
-                guard let victim, !isSymbolicLink(victim.key.deletingLastPathComponent()), !isSymbolicLink(victim.key) else {
-                    throw CacheError.unavailable
-                }
-                do { try FileManager.default.removeItem(at: victim.key) }
-                catch {
-                    let error = error as NSError
-                    guard error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError else { throw error }
-                }
-                usage -= victim.value.size
-                entries?.removeValue(forKey: victim.key)
-                if remaining == nil && usage - replacementSize > limit - data.count {
-                    remaining = entries?.filter { $0.key != target }.sorted { older($1, $0) }
-                }
-            }
-            guard rename(staged.path, target.path) == 0 else { throw CacheError.unavailable }
-            usage = usage - replacementSize + data.count
+            try data.write(to: target, options: Self.writing)
+            usage = usage - (entries?[target]?.size ?? 0) + data.count
             entries?[target] = Entry(size: data.count, used: Date())
+            refreshDirectory(folder(connection))
+            do { try trim(excluding: target) } catch { entries = nil }
+
         } catch {
             entries = nil
             throw CacheError.unavailable
         }
+    }
+
+    private func trim(excluding target: URL) throws {
+        let older: ((key: URL, value: Entry), (key: URL, value: Entry)) -> Bool = {
+            $0.value.used == $1.value.used ? $0.key.path < $1.key.path : $0.value.used < $1.value.used
+        }
+        var remaining: [(key: URL, value: Entry)]?
+        while usage > limit {
+            let victim = remaining != nil ? remaining?.popLast() : entries?.lazy.filter { $0.key != target }.min(by: older)
+            guard let victim, !isSymbolicLink(victim.key.deletingLastPathComponent()), !isSymbolicLink(victim.key) else { throw CacheError.unavailable }
+            do { try FileManager.default.removeItem(at: victim.key) }
+            catch {
+                let error = error as NSError
+                guard error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError else { throw error }
+            }
+            usage -= victim.value.size
+            entries?.removeValue(forKey: victim.key)
+            refreshDirectory(victim.key.deletingLastPathComponent())
+            if remaining == nil && usage > limit {
+                remaining = entries?.filter { $0.key != target }.sorted { older($1, $0) }
+            }
+        }
+    }
+
+    private func directoryDate(_ path: String) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
+    }
+
+    private func refreshDirectory(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        directories[path] = directoryDate(path)
     }
 
     func retire(_ id: UUID) throws {
@@ -141,6 +134,7 @@ public actor DeviceCache {
                 throw CacheError.unavailable
             }
         }
+        directories.removeValue(forKey: folder(connection).standardizedFileURL.path)
         if let current = entries {
             for (url, entry) in current where url.deletingLastPathComponent().standardizedFileURL.path == folder(connection).standardizedFileURL.path {
                 usage -= entry.size
@@ -178,6 +172,10 @@ public actor DeviceCache {
         }
         entries = found
         usage = total
+        self.directories = [:]
+        for directory in directories where UUID(uuidString: directory.lastPathComponent) != nil && !isSymbolicLink(directory) {
+            refreshDirectory(directory)
+        }
     }
 
     private func valid(_ name: String) -> Bool {

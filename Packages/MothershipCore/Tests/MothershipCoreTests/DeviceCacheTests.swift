@@ -161,11 +161,13 @@ struct DeviceCacheTests {
         #expect(await cache.data("old", connection: a) == Data([1]))
     }
 
-    @Test func failedStagingPreservesExistingFiles() async throws {
+    @Test func failedAtomicWritePreservesExistingFiles() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = DeviceCache(root: root, limit: 1)
         try await first.storeData(Data([1]), name: "old", connection: a)
-        let failing = DeviceCache(root: root, limit: 1, stage: { _, _ in throw DeviceCache.CacheError.unavailable })
+        let failing = DeviceCache(root: root, limit: 1)
+        let target = root.appending(path: a.uuidString).appending(path: DeviceCache.filename("new"))
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
         await #expect(throws: DeviceCache.CacheError.unavailable) {
             try await failing.storeData(Data([2]), name: "new", connection: a)
         }
