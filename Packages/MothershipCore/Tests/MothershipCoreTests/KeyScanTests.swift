@@ -57,13 +57,23 @@ import Testing
         #expect(format.keys(in: ["https://server.local/api/\(firstHalf)/", secondHalf]).isEmpty)
         #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf)/"]).isEmpty)
         #expect(format.keys(in: ["https://server.local/api/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p?token=\(sample)"]) == [sample])
-        // Fragments after '#' are ignored while keys before '#' are preserved.
+        // Fragments after '#' are ignored in URL/token context while headings and keys before '#' are preserved.
         #expect(format.keys(in: ["https://server.local/api?token=other#\(sample)"]).isEmpty)
         #expect(format.keys(in: ["https://server.local/api#\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api?#\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api?token=other #\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["token=other #\(sample)"]).isEmpty)
         #expect(format.keys(in: ["https://server.local/api?token=other#\(firstHalf)", secondHalf]).isEmpty)
         #expect(format.keys(in: ["https://server.local/api?token=\(firstHalf)", "\(secondHalf)#other"]) == [sample])
-        // Wrapped continuation ending in a boundary completes even if more fields follow, then stops.
+        #expect(format.keys(in: ["# API Key: \(sample)"]) == [sample])
+        #expect(format.keys(in: ["Issue #3 token=\(sample)"]) == [sample])
+        #expect(format.keys(in: ["\(firstHalf) # \(secondHalf)"]).isEmpty)
+        // Only physical punctuation ends a wrapped continuation; label barriers and literal '=' do not.
+        #expect(format.keys(in: [firstHalf, "\(secondHalf) token=other"]).isEmpty)
+        #expect(format.keys(in: [firstHalf, "\(secondHalf) = Copy"]).isEmpty)
         #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf)&other=1"]) == [sample])
+        #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf) &other=1"]) == [sample])
+        #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf) & other=1"]) == [sample])
         #expect(format.keys(in: ["token=\(part1)", "\(part2)&other=1", secondHalf]).isEmpty)
         #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf) Copy&other=1"]).isEmpty)
         #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf) Copy"]).isEmpty)

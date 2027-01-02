@@ -35,8 +35,7 @@ public struct KeyFormat: Sendable {
             for start in line.indices {
                 var joined = ""
                 for end in start..<line.endIndex {
-                    let word = line[end]
-                    guard word != Self.boundary else { break }
+                    guard case let .word(word) = line[end] else { break }
                     guard joined.unicodeScalars.count + word.unicodeScalars.count <= length else { break }
                     joined += word
                     if let key = match(joined) { found.insert(key) }
@@ -47,18 +46,18 @@ public struct KeyFormat: Sendable {
 
         // A narrow box wraps a long key, so its remainder stands alone on the lines below.
         for start in words.indices {
-            guard var joined = words[start].last, joined != Self.boundary else { continue }
+            guard case let .word(initial)? = words[start].last else { continue }
+            var joined = initial
             for next in words[(start + 1)...].prefix(Self.maxWrappedContinuations) {
+                guard case let .word(segment)? = next.first else { break }
                 let endsWithBoundary: Bool
                 if next.count == 1 {
                     endsWithBoundary = false
-                } else if next.count >= 2, next[1] == Self.boundary {
+                } else if next.count >= 2, next[1] == .separator {
                     endsWithBoundary = true
                 } else {
                     break
                 }
-                let segment = next[0]
-                guard segment != Self.boundary else { break }
                 guard joined.unicodeScalars.count + segment.unicodeScalars.count <= length else { break }
                 joined += segment
                 if let key = match(joined) {
@@ -101,8 +100,13 @@ public struct KeyFormat: Sendable {
         "\u{0458}": "j"  // ј -> j
     ]
 
+    private enum Token: Equatable {
+        case word(String)
+        case separator
+        case labelBarrier
+    }
+
     private static let separators: Set<Character> = [":", "\"", "'", "<", ">", "&", "?", ",", ";"]
-    private static let boundary = "="
 
     private static let hexFixes: [Unicode.Scalar: Unicode.Scalar] = [
         "O": "0", "o": "0", "Q": "0",
@@ -112,7 +116,7 @@ public struct KeyFormat: Sendable {
         "g": "9", "q": "9"
     ]
 
-    private static func words(_ line: String) -> [String] {
+    private static func words(_ line: String) -> [Token] {
         let bounded = line.unicodeScalars.prefix(maxLineScalars + 1)
         guard bounded.count <= maxLineScalars else { return [] }
         var normalized = String.UnicodeScalarView()
@@ -121,13 +125,20 @@ public struct KeyFormat: Sendable {
             normalized.append(lookalikes[scalar] ?? scalar)
         }
 
-        var result: [String] = []
+        var result: [Token] = []
         var wordCount = 0
         var token = ""
+        var terminatesOnHash = false
 
-        func appendBoundary() {
-            if result.last != boundary {
-                result.append(boundary)
+        func appendSeparator() {
+            if result.last != .separator {
+                result.append(.separator)
+            }
+        }
+
+        func appendLabelBarrier() {
+            if result.last != .separator && result.last != .labelBarrier {
+                result.append(.labelBarrier)
             }
         }
 
@@ -136,16 +147,20 @@ public struct KeyFormat: Sendable {
             wordCount += 1
             guard wordCount <= maxWordsPerLine else { return false }
             if token.contains("oken=") {
+                terminatesOnHash = true
                 if let last = token.split(separator: "=", omittingEmptySubsequences: false).last, !last.isEmpty {
-                    // Preserve a nonmatching boundary before the labeled value so it cannot join a preceding fragment.
-                    appendBoundary()
-                    result.append(String(last))
+                    // Preserve a nonmatching barrier before the labeled value so it cannot join a preceding fragment.
+                    appendLabelBarrier()
+                    result.append(.word(String(last)))
                 } else {
-                    // Keep empty label suffixes as nonmatching boundaries so surrounding fragments cannot join.
-                    result.append(token)
+                    // Keep empty label suffixes as nonmatching words so surrounding fragments cannot join.
+                    result.append(.word(token))
                 }
             } else {
-                result.append(token)
+                if token.contains("://") {
+                    terminatesOnHash = true
+                }
+                result.append(.word(token))
             }
             token.removeAll(keepingCapacity: true)
             return true
@@ -153,13 +168,19 @@ public struct KeyFormat: Sendable {
 
         for char in String(normalized) {
             if char == "#" {
-                // Treat fragment identifiers as hard line terminators so fragment IDs never become candidates.
+                let isFragment = !token.isEmpty || terminatesOnHash
                 guard flushToken() else { return [] }
-                appendBoundary()
-                break
+                appendSeparator()
+                if isFragment {
+                    // Treat fragment identifiers in URL/token context as hard line terminators.
+                    break
+                }
             } else if separators.contains(char) {
+                if char == "?" || char == "&" {
+                    terminatesOnHash = true
+                }
                 guard flushToken() else { return [] }
-                appendBoundary()
+                appendSeparator()
             } else if char.isWhitespace {
                 guard flushToken() else { return [] }
             } else {
