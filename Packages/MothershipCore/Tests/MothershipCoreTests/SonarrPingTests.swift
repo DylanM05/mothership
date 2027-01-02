@@ -110,7 +110,7 @@ private final class RecordingTransport: ServiceTransport, @unchecked Sendable {
                 try await SonarrPing.check(using: transport)
                 return nil
             } catch {
-                return error
+                return error as? SonarrPing.Failure
             }
         }
         let failure = await task.value
@@ -128,7 +128,7 @@ private final class RecordingTransport: ServiceTransport, @unchecked Sendable {
                 try await SonarrPing.check(using: transport)
                 return nil
             } catch {
-                return error
+                return error as? SonarrPing.Failure
             }
         }
         let failure = await task.value
@@ -146,7 +146,7 @@ private final class RecordingTransport: ServiceTransport, @unchecked Sendable {
                 try await SonarrPing.check(using: transport)
                 return nil
             } catch {
-                return error
+                return error as? SonarrPing.Failure
             }
         }
         let failure = await task.value
