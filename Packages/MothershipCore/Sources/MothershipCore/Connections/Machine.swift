@@ -16,6 +16,50 @@ public struct Machine: Identifiable, Codable, Hashable, Sendable {
         self.local = local
         self.second = second
     }
+
+    /// Creates a machine from raw form inputs, storing host names only.
+    public init(id: UUID = UUID(), name: String = "", localInput: String = "", secondInput: String = "") throws(AddressProblem) {
+        let local = try Self.optionalHost(from: localInput)
+        let second = try Self.optionalHost(from: secondInput)
+        guard let first = local ?? second else { throw .empty }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.init(id: id, name: trimmedName.isEmpty ? first : trimmedName, local: local, second: second)
+    }
+
+    /// Parses a host or pasted service URL and returns only the host for storage.
+    public static func host(from text: String) throws(AddressProblem) -> String {
+        let url = try AddressParser.parse(text)
+        guard let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?.encodedHost,
+              !host.isEmpty else {
+            throw .invalid
+        }
+        return host
+    }
+
+    private static func optionalHost(from text: String) throws(AddressProblem) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return try host(from: trimmed)
+    }
+}
+
+/// Editable fields for creating or updating a machine without touching stored state until save succeeds.
+public struct MachineFormModel: Equatable, Sendable {
+    public let id: UUID
+    public var name: String
+    public var local: String
+    public var second: String
+
+    public init(machine: Machine? = nil) {
+        self.id = machine?.id ?? UUID()
+        self.name = machine?.name ?? ""
+        self.local = machine?.local ?? ""
+        self.second = machine?.second ?? ""
+    }
+
+    public func save() throws(AddressProblem) -> Machine {
+        try Machine(id: id, name: name, localInput: local, secondInput: second)
+    }
 }
 
 /// Where a service lives on a machine.

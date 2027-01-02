@@ -91,4 +91,136 @@ struct MachineTests {
         link.path = "relative"
         #expect(link.url(host: "nas") == nil)
     }
+
+    @Test(arguments: [
+        ("  https://Sonarr.Example.com:8989/sonarr/series/show?apikey=example#top  ", "sonarr.example.com"),
+        ("http://nas.local:8989/settings/general", "nas.local"),
+        ("[FD7A::1]:8989", "[fd7a::1]"),
+        ("http://[::1]:65535/sonarr?foo=bar", "[::1]"),
+        ("192.168.1.10:8989/", "192.168.1.10")
+    ])
+    func extractsHostFromPastedAddress(input: String, expected: String) throws {
+        #expect(try Machine.host(from: input) == expected)
+    }
+
+    @Test(arguments: [
+        ("", AddressProblem.empty),
+        ("   ", .empty),
+        ("ftp://nas.local", .unsupportedScheme),
+        ("http://user:pw@nas.local:8989", .containsPassword),
+        ("https://user@nas.ts.net", .containsPassword),
+        ("nas.local:99999", .invalid),
+        ("nas.local:", .invalid),
+        ("http://[abc]", .invalid),
+        ("my server", .invalid)
+    ])
+    func hostRejectsInvalidInput(input: String, problem: AddressProblem) {
+        #expect(throws: problem) { try Machine.host(from: input) }
+    }
+
+    @Test func formModelTrimsDefaultsAndRequiresAtLeastOneHost() throws {
+        var localOnly = MachineFormModel()
+        localOnly.name = "  Home NAS  "
+        localOnly.local = "  https://nas.local:8989/sonarr/series/show?apikey=example  "
+        localOnly.second = "   "
+        let savedLocal = try localOnly.save()
+        #expect(savedLocal.id == localOnly.id)
+        #expect(savedLocal.name == "Home NAS")
+        #expect(savedLocal.local == "nas.local")
+        #expect(savedLocal.second == nil)
+
+        var remoteFallback = MachineFormModel()
+        remoteFallback.name = "   "
+        remoteFallback.local = ""
+        remoteFallback.second = "  https://NAS.ts.net:8989/sonarr?apikey=example#frag  "
+        let savedRemote = try remoteFallback.save()
+        #expect(savedRemote.name == "nas.ts.net")
+        #expect(savedRemote.local == nil)
+        #expect(savedRemote.second == "nas.ts.net")
+
+        var blankNameBoth = MachineFormModel()
+        blankNameBoth.local = "192.168.1.10:8989"
+        blankNameBoth.second = "nas.ts.net"
+        let savedBoth = try blankNameBoth.save()
+        #expect(savedBoth.name == "192.168.1.10")
+        #expect(savedBoth.local == "192.168.1.10")
+        #expect(savedBoth.second == "nas.ts.net")
+
+        var empty = MachineFormModel()
+        empty.name = "Unused"
+        empty.local = "   "
+        empty.second = ""
+        #expect(throws: AddressProblem.empty) { try empty.save() }
+    }
+
+    @Test(arguments: [
+        ("nas.local", "nas.ts.net:99999", AddressProblem.invalid),
+        ("ftp://nas.local", "nas.ts.net", .unsupportedScheme),
+        ("http://user:pw@nas.local:8989", "nas.ts.net", .containsPassword),
+        ("nas.local", "https://user@nas.ts.net", .containsPassword)
+    ])
+    func invalidSlotBlocksSaveEvenWhenOtherSlotIsValid(local: String, second: String, problem: AddressProblem) {
+        var form = MachineFormModel()
+        form.name = "NAS"
+        form.local = local
+        form.second = second
+        #expect(throws: problem) { try form.save() }
+    }
+
+    @Test func editPreservesUUIDAndClearsBlankedSlot() throws {
+        let original = Machine(name: "NAS", local: "nas.local", second: "nas.ts.net")
+        var form = MachineFormModel(machine: original)
+        form.name = "  Primary NAS  "
+        form.local = "  [FD7A::1]:8989/sonarr?apikey=example  "
+        form.second = "   "
+
+        let updated = try form.save()
+        #expect(updated.id == original.id)
+        #expect(updated.name == "Primary NAS")
+        #expect(updated.local == "[fd7a::1]")
+        #expect(updated.second == nil)
+        #expect(original.local == "nas.local")
+        #expect(original.second == "nas.ts.net")
+    }
+
+    @Test func throwingInitMatchesStorageInitAndCodable() throws {
+        let id = UUID()
+        let parsed = try Machine(
+            id: id,
+            name: "  Sonarr Box  ",
+            localInput: "https://sonarr.example.com:8989/sonarr/series/show?apikey=example",
+            secondInput: "   "
+        )
+        let stored = Machine(id: id, name: "Sonarr Box", local: "sonarr.example.com", second: nil)
+        #expect(parsed == stored)
+
+        let roundTrip = try JSONDecoder().decode(Machine.self, from: JSONEncoder().encode(parsed))
+        #expect(roundTrip == stored)
+    }
+
+    @Test func validatedMachineIntegratesWithLinkedURLsAndOverrides() throws {
+        var form = MachineFormModel()
+        form.local = "https://nas.local:8989/sonarr/series/show?apikey=example"
+        form.second = "[FD7A::1]:8989/ignored"
+        let machine = try form.save()
+
+        let link = MachineLink(machineID: machine.id, port: 8989, usesHTTPS: false, path: "sonarr")
+        var connection = ServiceConnection(kind: .sonarr, name: "Sonarr", link: link)
+        connection.resolve(machine)
+        #expect(connection.local?.url.absoluteString == "http://nas.local:8989/sonarr")
+        #expect(connection.second?.url.absoluteString == "http://[fd7a::1]:8989/sonarr")
+
+        let overrideLink = MachineLink(
+            machineID: machine.id,
+            port: 8989,
+            usesHTTPS: true,
+            path: "sonarr",
+            ownLocal: "",
+            ownSecond: "https://example.com/sonarr"
+        )
+        var overridden = ServiceConnection(kind: .sonarr, name: "Sonarr", link: overrideLink)
+        overridden.resolve(machine)
+        #expect(overridden.local == nil)
+        #expect(overridden.second?.url.absoluteString == "https://example.com/sonarr")
+    }
 }
