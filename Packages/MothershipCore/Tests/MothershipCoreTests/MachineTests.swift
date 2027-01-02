@@ -529,4 +529,102 @@ struct MachineTests {
             try MachineLink(machineID: UUID(), portInput: "8989", ownSecond: "sonarr.example.com:70000")
         }
     }
+
+    @Test func formEvaluationFastPathAndBlankOverrides() throws {
+        let id = UUID()
+        let valid = MachineLinkFormEvaluation.evaluate(
+            machineID: id,
+            localHost: "192.168.1.10",
+            remoteHost: "nas.tail1.ts.net",
+            portInput: "8989",
+            usesHTTPS: false,
+            basePath: " /sonarr/ ",
+            localOverride: nil,
+            remoteOverride: "sonarr.example.com/sonarr"
+        )
+        #expect(!valid.localHostEmpty)
+        #expect(!valid.remoteHostEmpty)
+        #expect(!valid.missingMachineHost)
+        #expect(valid.localHostProblem == nil)
+        #expect(valid.remoteHostProblem == nil)
+        #expect(valid.portProblem == nil)
+        #expect(valid.pathProblem == nil)
+        #expect(valid.localOverrideProblem == nil)
+        #expect(valid.remoteOverrideProblem == nil)
+        #expect(!valid.missingResolvedAddress)
+        #expect(valid.preview?.local?.absoluteString == "http://192.168.1.10:8989/sonarr")
+        #expect(valid.preview?.second?.absoluteString == "https://sonarr.example.com/sonarr")
+
+        let disabled = MachineLinkFormEvaluation.evaluate(
+            machineID: id,
+            localHost: "192.168.1.10",
+            remoteHost: "",
+            portInput: "8989",
+            usesHTTPS: false,
+            basePath: "",
+            localOverride: "   ",
+            remoteOverride: ""
+        )
+        #expect(disabled.remoteHostEmpty)
+        #expect(!disabled.missingMachineHost)
+        #expect(disabled.localOverrideProblem == nil)
+        #expect(disabled.remoteOverrideProblem == nil)
+        #expect(disabled.preview == MachineLinkPreview(local: nil, second: nil))
+        #expect(disabled.missingResolvedAddress)
+    }
+
+    @Test func formEvaluationDiagnosesFieldSpecificErrors() {
+        let id = UUID()
+        let missingHost = MachineLinkFormEvaluation.evaluate(
+            machineID: id,
+            localHost: "   ",
+            remoteHost: "",
+            portInput: "8989",
+            usesHTTPS: false,
+            basePath: "",
+            localOverride: nil,
+            remoteOverride: nil
+        )
+        #expect(missingHost.localHostEmpty)
+        #expect(missingHost.remoteHostEmpty)
+        #expect(missingHost.missingMachineHost)
+        #expect(missingHost.localHostProblem == nil)
+        #expect(missingHost.remoteHostProblem == nil)
+        #expect(missingHost.preview == nil)
+        #expect(!missingHost.missingResolvedAddress)
+
+        let fieldErrors = MachineLinkFormEvaluation.evaluate(
+            machineID: id,
+            localHost: "http://user:pass@192.168.1.10",
+            remoteHost: "ftp://nas.tail1.ts.net",
+            portInput: "8989",
+            usesHTTPS: false,
+            basePath: "/sonarr/../admin",
+            localOverride: "https://user@sonarr.example.com",
+            remoteOverride: "sonarr.example.com:70000"
+        )
+        #expect(fieldErrors.localHostProblem == .containsPassword)
+        #expect(fieldErrors.remoteHostProblem == .unsupportedScheme)
+        #expect(fieldErrors.portProblem == nil)
+        #expect(fieldErrors.pathProblem == .invalid)
+        #expect(fieldErrors.localOverrideProblem == .containsPassword)
+        #expect(fieldErrors.remoteOverrideProblem == .invalid)
+        #expect(fieldErrors.preview == nil)
+        #expect(!fieldErrors.missingResolvedAddress)
+
+        let badPort = MachineLinkFormEvaluation.evaluate(
+            machineID: id,
+            localHost: "192.168.1.10",
+            remoteHost: "",
+            portInput: "0",
+            usesHTTPS: false,
+            basePath: "/sonarr/../admin",
+            localOverride: "sonarr.example.com:70000",
+            remoteOverride: nil
+        )
+        #expect(badPort.portProblem == .invalid)
+        #expect(badPort.pathProblem == nil)
+        #expect(badPort.localOverrideProblem == nil)
+        #expect(badPort.preview == nil)
+    }
 }

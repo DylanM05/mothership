@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SonarrMachinePreviewView: View {
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var focusedField: Field?
     @State private var localHost = ""
     @State private var remoteHost = ""
     @State private var portInput = "8989"
@@ -16,7 +17,16 @@ struct SonarrMachinePreviewView: View {
     private static let previewMachineID = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
 
     var body: some View {
-        let evaluation = evaluate()
+        let evaluation = MachineLinkFormEvaluation.evaluate(
+            machineID: Self.previewMachineID,
+            localHost: localHost,
+            remoteHost: remoteHost,
+            portInput: portInput,
+            usesHTTPS: usesHTTPS,
+            basePath: basePath,
+            localOverride: localMode == .override ? localOverride : nil,
+            remoteOverride: remoteMode == .override ? remoteOverride : nil
+        )
 
         NavigationStack {
             Form {
@@ -42,6 +52,7 @@ struct SonarrMachinePreviewView: View {
                         keyboardType: .URL,
                         contentType: .URL,
                         isSensitive: true,
+                        field: .localHost,
                         text: $localHost
                     )
                     if let problem = evaluation.localHostProblem {
@@ -55,6 +66,7 @@ struct SonarrMachinePreviewView: View {
                         keyboardType: .URL,
                         contentType: .URL,
                         isSensitive: true,
+                        field: .remoteHost,
                         text: $remoteHost
                     )
                     if let problem = evaluation.remoteHostProblem {
@@ -83,6 +95,7 @@ struct SonarrMachinePreviewView: View {
                         keyboardType: .numberPad,
                         contentType: nil,
                         isSensitive: false,
+                        field: .port,
                         text: $portInput
                     )
                     if let problem = evaluation.portProblem {
@@ -99,6 +112,7 @@ struct SonarrMachinePreviewView: View {
                         keyboardType: .URL,
                         contentType: nil,
                         isSensitive: true,
+                        field: .basePath,
                         text: $basePath
                     )
                     if let problem = evaluation.pathProblem {
@@ -111,30 +125,18 @@ struct SonarrMachinePreviewView: View {
                 }
 
                 slotSection(
-                    title: "Local address",
-                    slotLabel: "local",
+                    .local,
                     mode: $localMode,
                     overrideText: $localOverride,
-                    prompt: "e.g. 192.168.1.55:8989",
-                    modeAccessibilityLabel: "Local address mode",
-                    overrideAccessibilityLabel: "Local override address",
-                    resetAccessibilityLabel: "Reset local address to machine",
-                    urlAccessibilityLabel: "Inferred local Sonarr URL",
                     machineHostMissing: evaluation.localHostEmpty,
                     overrideProblem: evaluation.localOverrideProblem,
                     resolvedURL: evaluation.preview?.local
                 )
 
                 slotSection(
-                    title: "Remote address",
-                    slotLabel: "remote",
+                    .remote,
                     mode: $remoteMode,
                     overrideText: $remoteOverride,
-                    prompt: "e.g. sonarr.example.com/sonarr",
-                    modeAccessibilityLabel: "Remote address mode",
-                    overrideAccessibilityLabel: "Remote override address",
-                    resetAccessibilityLabel: "Reset remote address to machine",
-                    urlAccessibilityLabel: "Inferred remote Sonarr URL",
                     machineHostMissing: evaluation.remoteHostEmpty,
                     overrideProblem: evaluation.remoteOverrideProblem,
                     resolvedURL: evaluation.preview?.second
@@ -153,15 +155,24 @@ struct SonarrMachinePreviewView: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Sonarr machine preview")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
+                        focusedField = nil
                         clearInputs()
                         dismiss()
                     }
                     .accessibilityLabel("Done")
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Hide keyboard") {
+                        focusedField = nil
+                    }
+                    .accessibilityLabel("Hide keyboard")
                 }
             }
         }
@@ -170,15 +181,9 @@ struct SonarrMachinePreviewView: View {
 
     @ViewBuilder
     private func slotSection(
-        title: String,
-        slotLabel: String,
+        _ slot: Slot,
         mode: Binding<SlotMode>,
         overrideText: Binding<String>,
-        prompt: String,
-        modeAccessibilityLabel: String,
-        overrideAccessibilityLabel: String,
-        resetAccessibilityLabel: String,
-        urlAccessibilityLabel: String,
         machineHostMissing: Bool,
         overrideProblem: AddressProblem?,
         resolvedURL: URL?
@@ -189,46 +194,44 @@ struct SonarrMachinePreviewView: View {
                 Text("Override").tag(SlotMode.override)
             }
             .pickerStyle(.segmented)
-            .accessibilityLabel(modeAccessibilityLabel)
+            .accessibilityLabel("\(slot.capitalizedName) address mode")
 
             if mode.wrappedValue == .override {
                 labeledField(
                     label: "Override address (blank disables)",
-                    prompt: prompt,
-                    accessibilityLabel: overrideAccessibilityLabel,
+                    prompt: slot.overridePrompt,
+                    accessibilityLabel: "\(slot.capitalizedName) override address",
                     keyboardType: .URL,
                     contentType: .URL,
                     isSensitive: true,
+                    field: slot == .local ? .localOverride : .remoteOverride,
                     text: overrideText
                 )
 
                 if overrideText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text("Slot disabled. No \(slotLabel) address will be used.")
+                    Text("Slot disabled. No \(slot.name) address will be used.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } else if let overrideProblem {
-                    problemRow(for: overrideProblem, subject: "\(slotLabel) override")
+                    problemRow(for: overrideProblem, subject: "\(slot.name) override")
                 }
 
                 Button("Reset to machine address") {
                     overrideText.wrappedValue = ""
                     mode.wrappedValue = .followMachine
                 }
-                .accessibilityLabel(resetAccessibilityLabel)
+                .accessibilityLabel("Reset \(slot.name) address to machine")
             } else if machineHostMissing {
-                Text("No \(slotLabel) machine host entered.")
+                Text("No \(slot.name) machine host entered.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
 
             if let resolvedURL {
-                resolvedRow(
-                    url: resolvedURL,
-                    urlAccessibilityLabel: urlAccessibilityLabel
-                )
+                resolvedRow(url: resolvedURL)
             }
         } header: {
-            Text(title)
+            Text(slot.title)
         }
     }
 
@@ -239,6 +242,7 @@ struct SonarrMachinePreviewView: View {
         keyboardType: UIKeyboardType,
         contentType: UITextContentType?,
         isSensitive: Bool,
+        field: Field,
         text: Binding<String>
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -248,6 +252,7 @@ struct SonarrMachinePreviewView: View {
                 .accessibilityHidden(true)
 
             TextField(prompt, text: text)
+                .focused($focusedField, equals: field)
                 .keyboardType(keyboardType)
                 .textContentType(contentType)
                 .textInputAutocapitalization(.never)
@@ -258,7 +263,7 @@ struct SonarrMachinePreviewView: View {
         .padding(.vertical, 2)
     }
 
-    private func resolvedRow(url: URL, urlAccessibilityLabel: String) -> some View {
+    private func resolvedRow(url: URL) -> some View {
         let guidance = Self.safetyGuidance(for: AddressSafety.classify(url))
 
         return VStack(alignment: .leading, spacing: 8) {
@@ -269,7 +274,6 @@ struct SonarrMachinePreviewView: View {
                 Text(url.absoluteString)
                     .font(.footnote.monospaced())
                     .privacySensitive()
-                    .accessibilityLabel(urlAccessibilityLabel)
             }
 
             warningRow(
@@ -325,148 +329,51 @@ struct SonarrMachinePreviewView: View {
         remoteOverride = ""
     }
 
-    private func evaluate() -> PreviewEvaluation {
-        let localHostEmpty = localHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let remoteHostEmpty = remoteHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let missingMachineHost = localHostEmpty && remoteHostEmpty
-
-        let localHostProblem = localHostEmpty ? nil : validateHost(localInput: localHost, secondInput: "")
-        let remoteHostProblem = remoteHostEmpty ? nil : validateHost(localInput: "", secondInput: remoteHost)
-
-        let machine: Machine?
-        if !missingMachineHost && localHostProblem == nil && remoteHostProblem == nil {
-            machine = try? Machine(
-                id: Self.previewMachineID,
-                localInput: localHost,
-                secondInput: remoteHost
-            )
-        } else {
-            machine = nil
-        }
-
-        let portProblem = validatePort(portInput)
-        let pathProblem = portProblem == nil ? validatePath(portInput: portInput, usesHTTPS: usesHTTPS, path: basePath) : nil
-
-        let localOverrideInput: String? = localMode == .override ? localOverride : nil
-        let remoteOverrideInput: String? = remoteMode == .override ? remoteOverride : nil
-
-        let localOverrideProblem: AddressProblem?
-        if let localOverrideInput,
-           !localOverrideInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           portProblem == nil {
-            localOverrideProblem = validateOverride(portInput: portInput, ownLocal: localOverrideInput, ownSecond: nil)
-        } else {
-            localOverrideProblem = nil
-        }
-
-        let remoteOverrideProblem: AddressProblem?
-        if let remoteOverrideInput,
-           !remoteOverrideInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           portProblem == nil {
-            remoteOverrideProblem = validateOverride(portInput: portInput, ownLocal: nil, ownSecond: remoteOverrideInput)
-        } else {
-            remoteOverrideProblem = nil
-        }
-
-        let preview: MachineLinkPreview?
-        if let machine,
-           portProblem == nil,
-           pathProblem == nil,
-           localOverrideProblem == nil,
-           remoteOverrideProblem == nil,
-           let link = try? MachineLink(
-               machineID: machine.id,
-               portInput: portInput,
-               usesHTTPS: usesHTTPS,
-               path: basePath,
-               ownLocal: localOverrideInput,
-               ownSecond: remoteOverrideInput
-           ) {
-            preview = link.resolved(for: machine)
-        } else {
-            preview = nil
-        }
-
-        let missingResolvedAddress = preview.map { !$0.hasAddress } ?? false
-
-        return PreviewEvaluation(
-            localHostEmpty: localHostEmpty,
-            remoteHostEmpty: remoteHostEmpty,
-            missingMachineHost: missingMachineHost,
-            localHostProblem: localHostProblem,
-            remoteHostProblem: remoteHostProblem,
-            portProblem: portProblem,
-            pathProblem: pathProblem,
-            localOverrideProblem: localOverrideProblem,
-            remoteOverrideProblem: remoteOverrideProblem,
-            preview: preview,
-            missingResolvedAddress: missingResolvedAddress
-        )
+    private enum Field: Hashable {
+        case localHost
+        case remoteHost
+        case port
+        case basePath
+        case localOverride
+        case remoteOverride
     }
 
-    private func validateHost(localInput: String, secondInput: String) -> AddressProblem? {
-        do {
-            _ = try Machine(id: Self.previewMachineID, localInput: localInput, secondInput: secondInput)
-            return nil
-        } catch {
-            return error
-        }
-    }
+    private enum Slot {
+        case local
+        case remote
 
-    private func validatePort(_ portInput: String) -> AddressProblem? {
-        do {
-            _ = try MachineLink(machineID: Self.previewMachineID, portInput: portInput)
-            return nil
-        } catch {
-            return error
+        var title: String {
+            switch self {
+            case .local: "Local address"
+            case .remote: "Remote address"
+            }
         }
-    }
 
-    private func validatePath(portInput: String, usesHTTPS: Bool, path: String) -> AddressProblem? {
-        do {
-            _ = try MachineLink(
-                machineID: Self.previewMachineID,
-                portInput: portInput,
-                usesHTTPS: usesHTTPS,
-                path: path
-            )
-            return nil
-        } catch {
-            return error
+        var name: String {
+            switch self {
+            case .local: "local"
+            case .remote: "remote"
+            }
         }
-    }
 
-    private func validateOverride(portInput: String, ownLocal: String?, ownSecond: String?) -> AddressProblem? {
-        do {
-            _ = try MachineLink(
-                machineID: Self.previewMachineID,
-                portInput: portInput,
-                ownLocal: ownLocal,
-                ownSecond: ownSecond
-            )
-            return nil
-        } catch {
-            return error
+        var capitalizedName: String {
+            switch self {
+            case .local: "Local"
+            case .remote: "Remote"
+            }
+        }
+
+        var overridePrompt: String {
+            switch self {
+            case .local: "e.g. 192.168.1.55:8989"
+            case .remote: "e.g. sonarr.example.com/sonarr"
+            }
         }
     }
 
     private enum SlotMode: Hashable {
         case followMachine
         case override
-    }
-
-    private struct PreviewEvaluation {
-        let localHostEmpty: Bool
-        let remoteHostEmpty: Bool
-        let missingMachineHost: Bool
-        let localHostProblem: AddressProblem?
-        let remoteHostProblem: AddressProblem?
-        let portProblem: AddressProblem?
-        let pathProblem: AddressProblem?
-        let localOverrideProblem: AddressProblem?
-        let remoteOverrideProblem: AddressProblem?
-        let preview: MachineLinkPreview?
-        let missingResolvedAddress: Bool
     }
 
     private struct Guidance {
