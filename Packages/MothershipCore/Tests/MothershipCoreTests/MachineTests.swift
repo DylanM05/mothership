@@ -201,4 +201,176 @@ struct MachineTests {
         #expect(overridden.local == nil)
         #expect(overridden.second?.url.absoluteString == "https://example.com/sonarr")
     }
+
+    @Test(arguments: [("1", 1), (" 8989 ", 8989), ("65535", 65535)])
+    func validatedLinkAcceptsPortBoundaries(input: String, expected: Int) throws {
+        let link = try MachineLink(machineID: UUID(), portInput: input)
+        #expect(link.port == expected)
+    }
+
+    @Test(arguments: ["", "   ", "0", "-1", "65536", "70000", "999999999999999999999999", "abc", "+8989", "8989a"])
+    func validatedLinkRejectsInvalidPorts(input: String) {
+        #expect(throws: AddressProblem.invalid) {
+            try MachineLink(machineID: UUID(), portInput: input)
+        }
+    }
+
+    @Test func validatedLinkNormalizesDecodedPaths() throws {
+        let id = UUID()
+        #expect(try MachineLink(machineID: id, portInput: "8989", path: "").path == "")
+        #expect(try MachineLink(machineID: id, portInput: "8989", path: "   ").path == "")
+        #expect(try MachineLink(machineID: id, portInput: "8989", path: "/").path == "")
+        #expect(try MachineLink(machineID: id, portInput: "8989", path: " /sonarr/ ").path == "/sonarr")
+        #expect(try MachineLink(machineID: id, portInput: "8989", path: "sonarr.v4").path == "/sonarr.v4")
+
+        let spaced = try MachineLink(machineID: id, portInput: "8989", path: " /my sonarr/ ")
+        #expect(spaced.path == "/my sonarr")
+        #expect(spaced.url(host: "nas.local")?.absoluteString == "http://nas.local:8989/my%20sonarr")
+
+        let percent = try MachineLink(machineID: id, portInput: "8989", path: " /sonarr%20app/ ")
+        #expect(percent.path == "/sonarr%20app")
+        #expect(percent.url(host: "nas.local")?.absoluteString == "http://nas.local:8989/sonarr%2520app")
+    }
+
+    @Test(arguments: [
+        "http://evil.example/sonarr",
+        "https://evil.example",
+        "//evil.example/sonarr",
+        "/sonarr?apikey=example",
+        "/sonarr#section",
+        "/sonarr@evil.example",
+        "/sonarr\\admin",
+        ".",
+        "..",
+        "/sonarr/./api",
+        "/sonarr/../admin",
+        "/sonarr\nadmin"
+    ])
+    func validatedLinkRejectsUnsafePaths(path: String) {
+        #expect(throws: AddressProblem.invalid) {
+            try MachineLink(machineID: UUID(), portInput: "8989", path: path)
+        }
+    }
+
+    @Test func validatedLinkHandlesInheritanceDisablingAndPortInference() throws {
+        let machineID = UUID()
+        let inherited = try MachineLink(machineID: machineID, portInput: "8989", ownLocal: nil, ownSecond: nil)
+        #expect(inherited.ownLocal == nil)
+        #expect(inherited.ownSecond == nil)
+
+        let disabled = try MachineLink(machineID: machineID, portInput: "8989", ownLocal: "", ownSecond: "   ")
+        #expect(disabled.ownLocal == "")
+        #expect(disabled.ownSecond == "")
+
+        let bareLocal = try MachineLink(
+            machineID: machineID,
+            portInput: "8989",
+            ownLocal: "192.168.1.55",
+            ownSecond: "nas.tail1.ts.net"
+        )
+        #expect(bareLocal.ownLocal == "http://192.168.1.55:8989")
+        #expect(bareLocal.ownSecond == "http://nas.tail1.ts.net:8989")
+
+        let bareIPv6 = try MachineLink(
+            machineID: machineID,
+            portInput: "8989",
+            ownLocal: "[FD7A::1]",
+            ownSecond: "sonarr.example.com/sonarr"
+        )
+        #expect(bareIPv6.ownLocal == "http://[fd7a::1]:8989")
+        #expect(bareIPv6.ownSecond == "https://sonarr.example.com/sonarr")
+
+        let explicitSchemeAndPort = try MachineLink(
+            machineID: machineID,
+            portInput: "8989",
+            ownLocal: "http://192.168.1.55",
+            ownSecond: "https://sonarr.example.com:9443/sonarr"
+        )
+        #expect(explicitSchemeAndPort.ownLocal == "http://192.168.1.55")
+        #expect(explicitSchemeAndPort.ownSecond == "https://sonarr.example.com:9443/sonarr")
+
+        let explicitBarePort = try MachineLink(
+            machineID: machineID,
+            portInput: "8989",
+            ownLocal: "192.168.1.55:9000",
+            ownSecond: "sonarr.example.com:9000/sonarr"
+        )
+        #expect(explicitBarePort.ownLocal == "http://192.168.1.55:9000")
+        #expect(explicitBarePort.ownSecond == "https://sonarr.example.com:9000/sonarr")
+    }
+
+    @Test(arguments: [
+        ("http://user:pw@192.168.1.55:8989", AddressProblem.containsPassword),
+        ("https://user@sonarr.example.com/sonarr", .containsPassword),
+        ("ftp://nas.local", .unsupportedScheme),
+        ("192.168.1.55:99999", .invalid),
+        ("https://sonarr.example.com/bad%2", .invalid),
+        ("sonarr.example.com/sonarr\\admin", .invalid)
+    ])
+    func validatedLinkRejectsInvalidOverridesInBothSlots(override: String, problem: AddressProblem) {
+        let machineID = UUID()
+        #expect(throws: problem) {
+            try MachineLink(machineID: machineID, portInput: "8989", ownLocal: override, ownSecond: nil)
+        }
+        #expect(throws: problem) {
+            try MachineLink(machineID: machineID, portInput: "8989", ownLocal: nil, ownSecond: override)
+        }
+    }
+
+    @Test func validatedLinkResolvesSonarrAndClearsTrustWhenDestinationChanges() throws {
+        let machine = Machine(name: "NAS", local: "192.168.1.10", second: "nas.tail1.ts.net")
+        let link = try MachineLink(
+            machineID: machine.id,
+            portInput: "8989",
+            usesHTTPS: false,
+            path: " /sonarr/ ",
+            ownLocal: nil,
+            ownSecond: "sonarr.example.com/sonarr"
+        )
+        let stored = MachineLink(
+            machineID: machine.id,
+            port: 8989,
+            usesHTTPS: false,
+            path: "/sonarr",
+            ownLocal: nil,
+            ownSecond: "https://sonarr.example.com/sonarr"
+        )
+        #expect(link == stored)
+        #expect(try JSONDecoder().decode(MachineLink.self, from: JSONEncoder().encode(link)) == stored)
+
+        var connection = ServiceConnection(kind: .sonarr, name: "Sonarr", link: link)
+        connection.resolve(machine)
+        #expect(connection.local?.url.absoluteString == "http://192.168.1.10:8989/sonarr")
+        #expect(connection.second?.url.absoluteString == "https://sonarr.example.com/sonarr")
+        connection.local?.acceptedCertificate = "local-cert"
+        connection.second?.acceptedCertificate = "second-cert"
+
+        connection.link = try MachineLink(
+            machineID: machine.id,
+            portInput: "9000",
+            usesHTTPS: false,
+            path: " /sonarr/ ",
+            ownLocal: nil,
+            ownSecond: "sonarr.example.com/sonarr"
+        )
+        connection.resolve(machine)
+        #expect(connection.local?.url.absoluteString == "http://192.168.1.10:9000/sonarr")
+        #expect(connection.local?.acceptedCertificate == nil)
+        #expect(connection.second?.url.absoluteString == "https://sonarr.example.com/sonarr")
+        #expect(connection.second?.acceptedCertificate == "second-cert")
+
+        connection.local?.acceptedCertificate = "new-local-cert"
+        connection.link = try MachineLink(
+            machineID: machine.id,
+            portInput: "9000",
+            usesHTTPS: false,
+            path: " /sonarr/ ",
+            ownLocal: nil,
+            ownSecond: nil
+        )
+        connection.resolve(machine)
+        #expect(connection.local?.acceptedCertificate == "new-local-cert")
+        #expect(connection.second?.url.absoluteString == "http://nas.tail1.ts.net:9000/sonarr")
+        #expect(connection.second?.acceptedCertificate == nil)
+    }
 }

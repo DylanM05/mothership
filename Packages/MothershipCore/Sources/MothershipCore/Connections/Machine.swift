@@ -64,6 +64,68 @@ public struct MachineLink: Codable, Hashable, Sendable {
         self.path = parts.isEmpty ? "" : "/" + parts.joined(separator: "/")
     }
 
+    /// Creates a machine link from raw form inputs.
+    /// Nil overrides inherit from the machine, empty overrides disable the slot, and malformed inputs throw.
+    public init(machineID: UUID, portInput: String, usesHTTPS: Bool = false, path: String = "",
+                ownLocal: String? = nil, ownSecond: String? = nil) throws(AddressProblem) {
+        let port = try Self.validatedPort(portInput)
+        let normalizedPath = try Self.validatedPath(path)
+        let localOverride = try Self.validatedOverride(ownLocal, port: port)
+        let secondOverride = try Self.validatedOverride(ownSecond, port: port)
+        self.init(
+            machineID: machineID,
+            port: port,
+            usesHTTPS: usesHTTPS,
+            path: normalizedPath,
+            ownLocal: localOverride,
+            ownSecond: secondOverride
+        )
+    }
+
+    private static func validatedPort(_ input: String) throws(AddressProblem) -> Int {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let port = Int(trimmed),
+              (1...65535).contains(port) else {
+            throw .invalid
+        }
+        return port
+    }
+
+    private static func validatedPath(_ input: String) throws(AddressProblem) -> String {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        guard !trimmed.hasPrefix("//"),
+              !trimmed.contains("://"),
+              !trimmed.contains(where: { "?#@\\".contains($0) }),
+              !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            throw .invalid
+        }
+        let segments = trimmed.split(separator: "/", omittingEmptySubsequences: true)
+        guard !segments.contains(where: { $0 == "." || $0 == ".." }) else {
+            throw .invalid
+        }
+        return segments.isEmpty ? "" : "/" + segments.joined(separator: "/")
+    }
+
+    private static func validatedOverride(_ input: String?, port: Int) throws(AddressProblem) -> String? {
+        guard let input else { return nil }
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let url = try AddressParser.parse(trimmed)
+        let hasScheme = trimmed.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*://"#, options: .regularExpression) != nil
+        guard !hasScheme,
+              url.scheme == "http",
+              url.port == nil,
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url.absoluteString
+        }
+        parts.port = port
+        guard let inferred = parts.url else { throw .invalid }
+        return inferred.absoluteString
+    }
+
     func url(host: String) -> URL? {
         let scheme = usesHTTPS ? "https" : "http"
         guard (1...65535).contains(port), path.isEmpty || path.hasPrefix("/"),
