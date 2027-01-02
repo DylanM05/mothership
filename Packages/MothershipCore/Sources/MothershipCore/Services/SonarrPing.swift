@@ -10,7 +10,7 @@ public enum SonarrPing {
         case transport(ServiceError)
     }
 
-    /// Credential-free `GET /ping` request with a 10-second timeout and no query or body.
+    /// Credential-free `GET /ping` request with a 10-second request timeout and no query or body.
     public static let request = ServiceRequest(
         method: "GET",
         path: "/ping",
@@ -33,6 +33,8 @@ public enum SonarrPing {
     }
 
     /// Checks `/ping` on the given service base address using the credential-free HTTP transport.
+    /// Public HTTP addresses are allowed. Plain HTTP exposes the request path, including the base path.
+    /// The transport uses a 30-second resource timeout.
     /// A successful result grants no credential or certificate approval.
     public static func check(address: ServiceAddress) async throws(Failure) {
         try await check(using: HTTPProbeTransport(address: address))

@@ -193,7 +193,9 @@ private final class RecordingTransport: ServiceTransport, @unchecked Sendable {
         "https://example.invalid:65536",
         "https://user:password@example.invalid/sonarr",
         "https://example.invalid/sonarr?query=value",
-        "https://example.invalid/sonarr#section"
+        "https://example.invalid/sonarr#section",
+        "https://example.invalid/sonarr?%FF",
+        "https://example.invalid/sonarr#%FF"
     ])
     func invalidBaseAddressesFailBeforeExchange(address: String) async throws {
         let url = try #require(URL(string: address))

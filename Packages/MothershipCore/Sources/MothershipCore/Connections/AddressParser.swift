@@ -43,12 +43,6 @@ public enum AddressParser {
         text.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*://"#, options: .regularExpression) != nil
     }
 
-    static func isValidBaseURL(_ url: URL) -> Bool {
-        guard let parts = try? validatedComponents(url.absoluteString),
-              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
-        return parts.query == nil && parts.fragment == nil
-    }
-
     static func validatedComponents(_ address: String) throws(AddressProblem) -> URLComponents {
         guard address.range(of: #"%(?![0-9A-Fa-f]{2})"#, options: .regularExpression) == nil,
               let parts = URLComponents(string: address),
