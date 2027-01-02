@@ -2,6 +2,8 @@ import Foundation
 
 public enum ServiceError: Error, Equatable, Sendable {
     case unreachable, cancelled, localNetworkBlocked, redirectBlocked
+    case certificateUntrusted(fingerprint: String)
+    case certificateChanged(old: String, new: String)
     /// Credentials cannot be sent over public plain HTTP.
     case unencryptedPublic
     case tailscaleOff
