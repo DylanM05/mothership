@@ -49,7 +49,10 @@ final class HTTPProbeTransport: ServiceTransport {
         guard !request.sendsKey, request.method == "GET", request.canReplay, request.body == nil, request.query.isEmpty else {
             throw HTTPProbeError.invalidRequest
         }
-        guard let prepared = request.urlRequest(for: address) else { throw HTTPProbeError.invalidRequest }
+        guard let parts = try? AddressParser.validatedComponents(address.url.absoluteString),
+              parts.percentEncodedUser == nil, parts.percentEncodedPassword == nil,
+              parts.percentEncodedQuery == nil, parts.percentEncodedFragment == nil,
+              let prepared = request.urlRequest(for: address) else { throw HTTPProbeError.invalidRequest }
         let permit = RoutePermit.active
         let recheck: @Sendable () throws -> Void = { [address, tailscaleConnected] in
             guard !Task.isCancelled else { throw ServiceError.cancelled }

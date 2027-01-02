@@ -169,11 +169,11 @@ private final class RecordingTransport: ServiceTransport, @unchecked Sendable {
         }
     }
 
-    private let testAddress = ServiceAddress(url: URL(string: "https://example.invalid/sonarr")!)
+    private let testAddress = ServiceAddress(url: URL(string: "https://example.invalid/sonarr%20base/")!)
 
     @Test func probeTransportSendsKeylessPingAndAcceptsStatusOK() async throws {
         let transport = HTTPProbeTransport(address: testAddress) { request, _ in
-            #expect(request.url?.absoluteString == "https://example.invalid/sonarr/ping")
+            #expect(request.url?.absoluteString == "https://example.invalid/sonarr%20base/ping")
             #expect(request.httpMethod == "GET")
             #expect(request.httpBody == nil)
             #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
@@ -183,6 +183,41 @@ private final class RecordingTransport: ServiceTransport, @unchecked Sendable {
             return (Data(#"{"status":"OK"}"#.utf8), response)
         }
         try await SonarrPing.check(using: transport)
+    }
+
+    @Test(arguments: [
+        "relative/path",
+        "ftp://example.invalid",
+        "http:///sonarr",
+        "https://example.invalid:0",
+        "https://example.invalid:65536",
+        "https://user:password@example.invalid/sonarr",
+        "https://%FF:%FF@example.invalid/",
+        "https://%FF@example.invalid/",
+        "https://example.invalid/sonarr?query=value",
+        "https://example.invalid/sonarr#section",
+        "https://example.invalid/sonarr?%FF",
+        "https://example.invalid/sonarr#%FF"
+    ])
+    func invalidBaseAddressesFailBeforeExchange(address: String) async throws {
+        let url = try #require(URL(string: address))
+        let transport = HTTPProbeTransport(address: ServiceAddress(url: url)) { _, _ in
+            Issue.record("Unexpected exchange")
+            throw CancellationError()
+        }
+        await #expect(throws: SonarrPing.Failure.transport(.unreachable)) {
+            try await SonarrPing.check(using: transport)
+        }
+    }
+
+    @Test func addressCheckHonorsCancellation() async {
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await SonarrPing.check(address: testAddress)
+        }
+        await #expect(throws: SonarrPing.Failure.transport(.cancelled)) {
+            try await task.value
+        }
     }
 
     @Test(arguments: [401, 403, 404, 500])
