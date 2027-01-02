@@ -98,6 +98,27 @@ struct ConnectionStoreTests {
         #expect(try ConnectionStore(defaults: defaults, keychain: keys).all() == [ordinary, edited, linked])
     }
 
+    @Test func decodedMachinePathResolvesAndSurvivesReopening() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let machine = Machine(name: "Host", local: "example.com", second: nil)
+        let link = MachineLink(machineID: machine.id, port: 443, usesHTTPS: true, path: "/tenant@home?x#y")
+        var connection = ServiceConnection(kind: .sonarr, name: "Linked", link: link)
+        connection.resolve(machine)
+        let url = try #require(connection.local?.url)
+        let parts = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        #expect(parts.path == link.path)
+        #expect(parts.user == nil && parts.password == nil && parts.query == nil && parts.fragment == nil)
+        let store = ConnectionStore(defaults: defaults, keychain: FakeKeychain())
+        try store.save(connection, credentials: nil)
+        let reopened = ConnectionStore(defaults: defaults, keychain: FakeKeychain())
+        #expect(try reopened.all() == [connection])
+        let ordinary = ServiceConnection(kind: .sonarr, name: "Ordinary")
+        defaults.set(try JSONEncoder().encode([ordinary, connection]), forKey: "connections.v1")
+        #expect(try reopened.all() == [ordinary, connection])
+    }
+
     @Test func rejectsCredentialsInAddressesAndOverrides() throws {
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!

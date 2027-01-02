@@ -131,8 +131,7 @@ public final class ConnectionStore: @unchecked Sendable {
         guard [connection.local, connection.second].compactMap({ $0 }).allSatisfy({ validURL($0.url) }) else { return false }
         guard let link = connection.link else { return true }
         guard (1...65535).contains(link.port),
-              link.path.isEmpty || link.path.hasPrefix("/"),
-              !link.path.contains("?"), !link.path.contains("#"), !link.path.contains("@") else { return false }
+              link.path.isEmpty || link.path.hasPrefix("/") else { return false }
         return [link.ownLocal, link.ownSecond].compactMap { $0 }.allSatisfy {
             $0.isEmpty || (URL(string: $0, encodingInvalidCharacters: false).map(validURL) ?? false)
         }
