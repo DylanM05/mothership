@@ -87,6 +87,21 @@ import Testing
         #expect(credentials.redact("proxy-token proxy-basic") == "••• •••")
     }
 
+    @Test func redactsOverlappingMatchesInOriginalText() {
+        let credentials = ServiceCredentials(secret: .apiKey("ABCDE"), customHeaders: ["X-Proxy": "CDEFGH"])
+        #expect(credentials.redact("before ABCDEFGH after") == "before ••• after")
+        let repeated = ServiceCredentials(secret: .apiKey("aba"))
+        #expect(repeated.redact("ababa") == "•••")
+        #expect(repeated.redact("abaaba") == "••••••")
+    }
+
+    @Test func redactsCanonicalUnicodeAndIgnoresEmptyValues() {
+        let credentials = ServiceCredentials(secret: .password(user: "", password: "café"),
+                                             customHeaders: ["X-Empty": ""])
+        #expect(credentials.redact("🙂 cafe\u{301} café 終") == "🙂 ••• ••• 終")
+        #expect(credentials.redact("untouched 🙂") == "untouched 🙂")
+    }
+
     @Test func filtersChangedDestinationsAndKinds() {
         let connection = ServiceConnection(kind: .sonarr, name: "Test", local: address, second: other)
         let approved = ApprovedDestinations(connection)
