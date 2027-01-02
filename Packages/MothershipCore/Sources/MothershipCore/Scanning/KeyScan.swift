@@ -337,19 +337,35 @@ extension KeyVote: CustomStringConvertible, CustomDebugStringConvertible, Custom
 
 /// Runs Vision text recognition strictly on device without language correction, logging, or storage.
 public enum KeyReader {
+    public enum Failure: Error, Equatable {
+        case invalidBuffer
+        case invalidRegion
+        case recognitionFailed
+    }
+
     private static let fullRegion = CGRect(x: 0, y: 0, width: 1, height: 1)
     private static let maxObservations = 128
 
     /// Reads text lines from a camera pixel buffer inside `region` (normalized Vision coordinates).
-    /// Returns an empty array if the buffer or region is invalid.
+    /// Returns an empty array for invalid input, failed recognition, or a frame without text.
     public static func lines(
         in buffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation,
         region: CGRect
     ) -> [String] {
-        guard CVPixelBufferGetWidth(buffer) > 0, CVPixelBufferGetHeight(buffer) > 0,
-              let safeRegion = clampedRegion(region) else { return [] }
-        return read(VNImageRequestHandler(cvPixelBuffer: buffer, orientation: orientation), region: safeRegion)
+        (try? checkedLines(in: buffer, orientation: orientation, region: region)) ?? []
+    }
+
+    /// Reads text inside `region` (normalized Vision coordinates).
+    /// A successful request with no recognized text returns an empty array.
+    public static func checkedLines(
+        in buffer: CVPixelBuffer,
+        orientation: CGImagePropertyOrientation,
+        region: CGRect
+    ) throws(Failure) -> [String] {
+        try checkedLines(in: buffer, region: region) { request in
+            try VNImageRequestHandler(cvPixelBuffer: buffer, orientation: orientation).perform([request])
+        }
     }
 
     private static func clampedRegion(_ region: CGRect) -> CGRect? {
@@ -361,14 +377,25 @@ public enum KeyReader {
         return clipped
     }
 
-    private static func read(_ handler: VNImageRequestHandler, region: CGRect) -> [String] {
+    static func checkedLines(
+        in buffer: CVPixelBuffer,
+        region: CGRect,
+        perform: (VNRecognizeTextRequest) throws -> Void
+    ) throws(Failure) -> [String] {
+        guard CVPixelBufferGetWidth(buffer) > 0, CVPixelBufferGetHeight(buffer) > 0 else { throw .invalidBuffer }
+        guard let safeRegion = clampedRegion(region) else { throw .invalidRegion }
+
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         // Language correction would bend a random key toward real words.
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["en-US"]
-        request.regionOfInterest = region
-        try? handler.perform([request])
+        request.regionOfInterest = safeRegion
+        do {
+            try perform(request)
+        } catch {
+            throw .recognitionFailed
+        }
         // From the top down, so the parts of a wrapped key are in order.
         return (request.results ?? [])
             .sorted { $0.boundingBox.midY > $1.boundingBox.midY }
