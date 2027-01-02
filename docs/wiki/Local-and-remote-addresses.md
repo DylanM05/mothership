@@ -57,3 +57,22 @@ The preview is strictly local and temporary:
   required before connecting.
 - Leave usernames, passwords, API keys, and other secrets out of the fields,
   including in paths. Any text you type is cleared when the sheet is dismissed.
+
+## Sonarr API key handling
+
+Sonarr key entry is available in MothershipCore. The app currently exposes the
+address preview from the welcome screen.
+
+- Typed or pasted keys are trimmed at the ends and must contain only printable
+  ASCII characters without spaces. The core preserves the key's case.
+- An on-device scan produces a candidate for review. Confirm the full value
+  after any corrections. A confirmed key must contain exactly 32 hexadecimal
+  characters.
+- An exactly empty key field can keep a valid key explicitly supplied from
+  the existing connection. A field containing only whitespace is invalid.
+- Key entry prepares credentials in memory. Callers supply the complete set
+  of desired proxy headers every time. Pass the existing headers to keep them
+  or an empty dictionary to clear them. Header names and values also reject
+  literal copies of the current or previous key when it has Sonarr's
+  32-character hexadecimal format. The connection flow handles address
+  approval, service verification, storage, and network requests.
