@@ -326,9 +326,38 @@ import Testing
         }
     }
 
+    @Test func readerPerformsOneConfiguredRequestWithClippedRegion() throws {
+        let buffer = try makePixelBuffer(width: 64, height: 64)
+        let region = CGRect(x: -0.25, y: 0.25, width: 0.75, height: 1)
+        var calls = 0
+
+        _ = try KeyReader.checkedLines(in: buffer, region: region) { request in
+            calls += 1
+            #expect(request.regionOfInterest == CGRect(x: 0, y: 0.25, width: 0.5, height: 0.75))
+            #expect(request.recognitionLevel == .accurate)
+            #expect(!request.usesLanguageCorrection)
+            #expect(request.recognitionLanguages == ["en-US"])
+        }
+
+        #expect(calls == 1)
+    }
+
+    @Test func readerReturnsNoLinesForPaintedBlankFrame() throws {
+        let buffer = try makeRenderedKeyBuffer(text: "")
+        let lines = try KeyReader.checkedLines(in: buffer, orientation: .up, region: CGRect(x: 0, y: 0, width: 1, height: 1))
+        #expect(lines.isEmpty)
+    }
+
     @Test func readerExtractsRenderedSonarrKeyFromPixelBuffer() throws {
         let buffer = try makeRenderedKeyBuffer(text: "API Key " + sample)
         let lines = try KeyReader.checkedLines(in: buffer, orientation: .up, region: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let format = try #require(KeyFormat(.sonarr))
+        #expect(format.keys(in: lines) == [sample])
+    }
+
+    @Test func readerExtractsRenderedSonarrKeyThroughLegacyLines() throws {
+        let buffer = try makeRenderedKeyBuffer(text: "API Key " + sample)
+        let lines = KeyReader.lines(in: buffer, orientation: .up, region: CGRect(x: 0, y: 0, width: 1, height: 1))
         let format = try #require(KeyFormat(.sonarr))
         #expect(format.keys(in: lines) == [sample])
     }
