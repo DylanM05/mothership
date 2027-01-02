@@ -47,7 +47,7 @@ public actor AddressRouter {
         let expires: ContinuousClock.Instant?
     }
     private var remembered: (route: Route, generation: UUID, expires: ContinuousClock.Instant?)?
-    private var running: (id: UUID, generation: UUID, task: Task<Void, Never>)?
+    private var running: (id: UUID, generation: UUID, excluding: AddressSlot?, task: Task<Void, Never>)?
     private var waiters: [UUID: CheckedContinuation<Selection, any Error>] = [:]
 
     public init(connection: ServiceConnection, probe: IdentityProbe,
@@ -110,7 +110,7 @@ public actor AddressRouter {
         throw ServiceError.cancelled
     }
 
-    private func waitForSelection(_ generation: UUID) async throws -> Selection {
+    private func waitForSelection(_ generation: UUID, excluding: AddressSlot? = nil) async throws -> Selection {
         let waiter = UUID()
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
@@ -121,14 +121,14 @@ public actor AddressRouter {
                     return
                 }
                 waiters[waiter] = continuation
-                if running?.generation != generation {
+                if running?.generation != generation || (excluding != nil && running?.excluding != excluding) {
                     running?.task.cancel()
                     let id = UUID()
                     let task = Task {
-                        do { self.finish(id, .success(try await self.find(generation))) }
+                        do { self.finish(id, .success(try await self.find(generation, excluding: excluding))) }
                         catch { self.finish(id, .failure(error)) }
                     }
-                    running = (id, generation, task)
+                    running = (id, generation, excluding, task)
                 }
             }
         } onCancel: {
@@ -180,13 +180,16 @@ public actor AddressRouter {
     func alternate(to route: Route) async throws -> Route {
         try Task.checkCancellation()
         guard route.generation == epoch.current else { throw ServiceError.cancelled }
-        let selection = try await find(route.generation, excluding: route.slot)
-        try Task.checkCancellation()
-        guard route.generation == epoch.current,
-              selection.expires.map({ $0 > now() }) ?? true else { throw ServiceError.cancelled }
-        if remembered == nil {
-            remembered = (selection.route, route.generation, selection.expires)
+        if let remembered, remembered.generation == route.generation,
+           remembered.route.slot != route.slot,
+           remembered.expires.map({ $0 > now() }) ?? true {
+            return remembered.route
         }
+        drop(route)
+        let selection = try await waitForSelection(route.generation, excluding: route.slot)
+        try Task.checkCancellation()
+        guard route.generation == epoch.current, selection.route.slot != route.slot,
+              selection.expires.map({ $0 > now() }) ?? true else { throw ServiceError.cancelled }
         return selection.route
     }
 

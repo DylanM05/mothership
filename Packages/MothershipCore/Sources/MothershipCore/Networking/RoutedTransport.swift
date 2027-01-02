@@ -11,8 +11,10 @@ public struct RoutedTransport: ServiceTransport {
         do {
             return try await route.transport.send(request)
         } catch ServiceError.unreachable {
-            await router.drop(route)
-            guard request.canReplay, request.timeout <= 15 else { throw ServiceError.unreachable }
+            guard request.canReplay, request.timeout <= 15 else {
+                await router.drop(route)
+                throw ServiceError.unreachable
+            }
             let alternate = try await router.alternate(to: route)
             do {
                 return try await alternate.transport.send(request)

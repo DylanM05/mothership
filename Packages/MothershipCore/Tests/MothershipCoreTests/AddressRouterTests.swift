@@ -279,3 +279,49 @@ extension AddressRouterTests {
         #expect(await second.requests.isEmpty)
     }
 }
+
+private actor GatedAlternate: ServiceTransport {
+    private(set) var probes = 0
+    private var started: CheckedContinuation<Void, Never>?
+    private var release: CheckedContinuation<Void, Never>?
+    func waitForProbe() async {
+        if probes > 0 { return }
+        await withCheckedContinuation { started = $0 }
+    }
+    func open() { release?.resume(); release = nil }
+    func send(_ request: ServiceRequest) async throws -> ServiceResponse {
+        if request.path == "/identity" {
+            probes += 1
+            started?.resume()
+            started = nil
+            await withCheckedContinuation { release = $0 }
+        }
+        return .init(status: 200, data: Data("ok".utf8))
+    }
+}
+
+extension AddressRouterTests {
+    @Test func recoverySharesAlternateWithConcurrentResolution() async throws {
+        let local = DataFailureTransport(), second = GatedAlternate()
+        let home = ServiceAddress(url: URL(string: "https://home")!)
+        let connection = ServiceConnection(kind: .sonarr, name: "Test", local: home,
+                                           second: .init(url: URL(string: "https://away")!))
+        let subject = AddressRouter(connection: connection,
+                                    probe: IdentityProbe(path: "/identity") { $0.data == Data("ok".utf8) }) {
+            if $0 == home { return local }
+            return second
+        }
+        _ = try await subject.resolve()
+        let transport = RoutedTransport(router: subject)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 { group.addTask { _ = try await transport.send(.init(path: "/data")) } }
+            await second.waitForProbe()
+            group.addTask { #expect(try await subject.resolve().slot == .second) }
+            await second.open()
+            try await group.waitForAll()
+        }
+        #expect(await second.probes == 1)
+        #expect(await subject.inUse == .second)
+        #expect(try await subject.resolve().slot == .second)
+    }
+}
