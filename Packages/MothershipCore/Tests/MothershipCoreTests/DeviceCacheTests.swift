@@ -189,13 +189,16 @@ struct DeviceCacheTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let lower = root.appending(path: a.uuidString.lowercased())
         try FileManager.default.createDirectory(at: lower, withIntermediateDirectories: true)
-        try Data([9]).write(to: lower.appending(path: DeviceCache.filename("old")))
+        let old = lower.appending(path: DeviceCache.filename("old"))
+        try Data([9]).write(to: old)
+        let aliases = FileManager.default.fileExists(atPath: root.appending(path: a.uuidString).path)
         let cache = DeviceCache(root: root, limit: 1)
         try await cache.storeData(Data([1]), name: "new", connection: a)
         #expect(await cache.data("new", connection: a) == Data([1]))
-        if lower.path != root.appending(path: a.uuidString).path,
-           FileManager.default.fileExists(atPath: lower.appending(path: DeviceCache.filename("old")).path) {
-            #expect(try Data(contentsOf: lower.appending(path: DeviceCache.filename("old"))) == Data([9]))
+        if aliases {
+            #expect(!FileManager.default.fileExists(atPath: old.path))
+        } else {
+            #expect(try Data(contentsOf: old) == Data([9]))
         }
     }
 
