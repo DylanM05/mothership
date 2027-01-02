@@ -19,8 +19,10 @@ enum TrustPolicy {
         return source == destination
     }
 
-    static func validateRedirect(_ request: URLRequest, from: URL?, recheck: () throws -> Void) throws(ServiceError) -> URLRequest {
-        guard let from, let to = request.url, allowsRedirect(from: from, to: to) else {
+    /// Redirects replay only safe requests without changing their method or origin.
+    static func validateRedirect(_ request: URLRequest, from: URL?, original: ServiceRequest, recheck: () throws -> Void) throws(ServiceError) -> URLRequest {
+        guard original.canReplay, (request.httpMethod ?? "GET") == original.method,
+              let from, let to = request.url, allowsRedirect(from: from, to: to) else {
             throw .redirectBlocked
         }
         do { try recheck() }
