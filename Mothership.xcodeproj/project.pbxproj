@@ -10,12 +10,14 @@
 		3E4833EDB394B129F64541D4 /* MothershipCore in Frameworks */ = {isa = PBXBuildFile; productRef = 734AFB9987D84F5ADA93FD2D /* MothershipCore */; };
 		5F8D0686FBB26B843C016D8F /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31C7FA4B389A14EC44EA18D3 /* WelcomeView.swift */; };
 		878A5AE5AADC285DFA00CF49 /* MothershipApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB77FCE618D9E862435DFB95 /* MothershipApp.swift */; };
+		EA79AF59CDF40B383CAC6922 /* SonarrAddressPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F42BD757B2F37470ADAAB66F /* SonarrAddressPreviewView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		02345FB1D400BD769FDE3851 /* Mothership.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Mothership.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		31C7FA4B389A14EC44EA18D3 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
 		AB77FCE618D9E862435DFB95 /* MothershipApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MothershipApp.swift; sourceTree = "<group>"; };
+		F42BD757B2F37470ADAAB66F /* SonarrAddressPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SonarrAddressPreviewView.swift; sourceTree = "<group>"; };
 		F961C0FFA4C1BD0186729E9F /* MothershipCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MothershipCore; path = Packages/MothershipCore; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
@@ -35,6 +37,7 @@
 			isa = PBXGroup;
 			children = (
 				AB77FCE618D9E862435DFB95 /* MothershipApp.swift */,
+				F42BD757B2F37470ADAAB66F /* SonarrAddressPreviewView.swift */,
 				31C7FA4B389A14EC44EA18D3 /* WelcomeView.swift */,
 			);
 			path = App;
@@ -126,6 +129,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				878A5AE5AADC285DFA00CF49 /* MothershipApp.swift in Sources */,
+				EA79AF59CDF40B383CAC6922 /* SonarrAddressPreviewView.swift in Sources */,
 				5F8D0686FBB26B843C016D8F /* WelcomeView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

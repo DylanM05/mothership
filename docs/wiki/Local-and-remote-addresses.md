@@ -26,3 +26,27 @@ been approved and its service identity verified, it sends the API key to that
 Sonarr address to read `/api/v3/system/status`. The response identifies the
 application and its version. The status check does not verify an address before
 sending the key; the connection transport must do that first.
+
+## Offline Sonarr address preview
+
+From the welcome screen, **Preview Sonarr addresses** opens an offline preview
+sheet. It accepts optional local and remote addresses—such as a home address on
+port `8989` or an HTTPS reverse proxy path prefix like `/sonarr`—and displays
+an inferred base URL using `AddressParser.parse` and the classification from
+`AddressSafety.classify`.
+
+The preview is strictly local and temporary:
+
+- It does not save addresses, log input, or send network requests.
+- It does not check reachability, tunnel status, service identity, or
+  certificate trust, even when an address uses `https://`.
+- Base URL inference drops recognized page paths (such as `/settings`), query
+  strings, and fragments. Check that the inferred path prefix matches your
+  setup.
+- Plain HTTP to a public address displays a warning. Do not send credentials
+  over plain HTTP to a public address; use HTTPS or a Tailscale address with an
+  active tunnel.
+- Plain HTTP to a Tailscale address notes that an active Tailscale tunnel is
+  required before connecting.
+- Leave usernames, passwords, API keys, and other secrets out of the fields,
+  including in paths. Any text you type is cleared when the sheet is dismissed.
