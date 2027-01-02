@@ -15,7 +15,9 @@ public actor DeviceCache {
 
     private let root: URL
     private let limit: Int
-    private var usage: Int?
+    private struct Entry { var size: Int; var used: Date }
+    private var entries: [URL: Entry]?
+    private var usage = 0
     private var retired: Set<UUID> = []
 
     public init(root: URL, limit: Int = 300 << 20) {
@@ -52,7 +54,11 @@ public actor DeviceCache {
     }
 
     private func touch(_ name: String, connection: UUID) {
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file(name, connection).path)
+        let url = file(name, connection), now = Date()
+        do {
+            try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: url.path)
+            if entries?[url] != nil { entries?[url]?.used = now }
+        } catch { entries = nil }
     }
 
     public func storeData(_ data: Data, name: String, connection: UUID) throws {
@@ -63,13 +69,39 @@ public actor DeviceCache {
             guard safeFolder(connection) else { throw CacheError.unavailable }
             try FileManager.default.createDirectory(at: folder(connection), withIntermediateDirectories: true)
             guard safeFolder(connection), !isSymbolicLink(file(name, connection)) else { throw CacheError.unavailable }
-            if usage == nil { usage = try scanAndTrim() }
-            try data.write(to: file(name, connection), options: Self.writing)
-            let (upperBound, overflow) = (usage ?? 0).addingReportingOverflow(data.count)
-            usage = overflow ? Int.max : upperBound
-            if overflow || upperBound > limit { usage = try scanAndTrim() }
+            if entries == nil { try scan() }
+            let target = file(name, connection)
+            let oldSize = entries?[target]?.size ?? 0
+            let older: ((key: URL, value: Entry), (key: URL, value: Entry)) -> Bool = {
+                $0.value.used == $1.value.used ? $0.key.path < $1.key.path : $0.value.used < $1.value.used
+            }
+            var remaining: [(key: URL, value: Entry)]?
+            while usage - oldSize > limit - data.count {
+                let victim: (key: URL, value: Entry)?
+                if remaining != nil {
+                    victim = remaining?.popLast()
+                } else {
+                    victim = entries?.lazy.filter { $0.key != target }.min(by: older)
+                }
+                guard let victim, !isSymbolicLink(victim.key.deletingLastPathComponent()), !isSymbolicLink(victim.key) else {
+                    throw CacheError.unavailable
+                }
+                do { try FileManager.default.removeItem(at: victim.key) }
+                catch {
+                    let error = error as NSError
+                    guard error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError else { throw error }
+                }
+                usage -= victim.value.size
+                entries?.removeValue(forKey: victim.key)
+                if remaining == nil && usage - oldSize > limit - data.count {
+                    remaining = entries?.filter { $0.key != target }.sorted { older($1, $0) }
+                }
+            }
+            try data.write(to: target, options: Self.writing)
+            usage = usage - oldSize + data.count
+            entries?[target] = Entry(size: data.count, used: Date())
         } catch {
-            usage = nil
+            entries = nil
             throw CacheError.unavailable
         }
     }
@@ -85,13 +117,19 @@ public actor DeviceCache {
         } catch {
             let error = error as NSError
             guard error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError else {
+                entries = nil
                 throw CacheError.unavailable
+            }
+        }
+        if let current = entries {
+            for (url, entry) in current where url.deletingLastPathComponent().standardizedFileURL.path == folder(connection).standardizedFileURL.path {
+                usage -= entry.size
+                entries?.removeValue(forKey: url)
             }
         }
     }
 
-    /// Reconciles the conservative usage estimate and evicts least recently used files.
-    private func scanAndTrim() throws -> Int {
+    private func scan() throws {
         let manager = FileManager.default
         let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
         let directories: [URL]
@@ -99,29 +137,27 @@ public actor DeviceCache {
             directories = try manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
         } catch {
             let error = error as NSError
-            if error.domain == NSCocoaErrorDomain && (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError) { return 0 }
+            if error.domain == NSCocoaErrorDomain && (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError) {
+                entries = [:]; usage = 0
+                return
+            }
             throw error
         }
-        var files: [(url: URL, size: Int, used: Date)] = []
+        var found: [URL: Entry] = [:]
+        var total = 0
         for directory in directories where UUID(uuidString: directory.lastPathComponent) != nil && !isSymbolicLink(directory) {
             for file in try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) {
                 let values = try file.resourceValues(forKeys: keys)
                 guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
-                files.append((file, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast))
+                let size = values.fileSize ?? 0
+                let (sum, overflow) = total.addingReportingOverflow(size)
+                guard !overflow else { throw CacheError.unavailable }
+                total = sum
+                found[canonical(file)] = Entry(size: size, used: values.contentModificationDate ?? .distantPast)
             }
         }
-        var total = files.reduce(0) { partial, file in
-            let (sum, overflow) = partial.addingReportingOverflow(file.size)
-            return overflow ? Int.max : sum
-        }
-        if total > limit {
-            files.sort { $0.used == $1.used ? $0.url.path < $1.url.path : $0.used < $1.used }
-        }
-        for file in files where total > limit {
-            try manager.removeItem(at: file.url)
-            total -= file.size
-        }
-        return total
+        entries = found
+        usage = total
     }
 
     private func valid(_ name: String) -> Bool {
@@ -134,5 +170,6 @@ public actor DeviceCache {
 
     private func safeFolder(_ connection: UUID) -> Bool { !isSymbolicLink(folder(connection)) }
     private func folder(_ connection: UUID) -> URL { root.appending(path: connection.uuidString) }
-    private func file(_ name: String, _ connection: UUID) -> URL { folder(connection).appending(path: name) }
+    private func canonical(_ url: URL) -> URL { URL(fileURLWithPath: url.standardizedFileURL.path, isDirectory: false) }
+    private func file(_ name: String, _ connection: UUID) -> URL { canonical(folder(connection).appending(path: name)) }
 }

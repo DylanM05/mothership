@@ -99,10 +99,47 @@ struct DeviceCacheTests {
         let folder = root.appending(path: a.uuidString)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: folder.appending(path: "bad").path)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2)], ofItemAtPath: folder.appending(path: "good").path)
-        #expect(await cache.load(Int.self, name: "bad", connection: a) == nil)
-        try await cache.storeData(Data("2".utf8), name: "new", connection: a)
-        #expect(await cache.data("bad", connection: a) == nil)
-        #expect(await cache.load(Int.self, name: "good", connection: a) == 1)
+        let restarted = DeviceCache(root: root, limit: 2)
+        #expect(await restarted.load(Int.self, name: "bad", connection: a) == nil)
+        try await restarted.storeData(Data("2".utf8), name: "new", connection: a)
+        #expect(await restarted.data("bad", connection: a) == nil)
+        #expect(await restarted.load(Int.self, name: "good", connection: a) == 1)
+    }
+
+    @Test func replacementCountsExistingTargetBeforeEviction() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = DeviceCache(root: root, limit: 4)
+        try await first.storeData(Data([1, 2]), name: "older", connection: a)
+        try await first.storeData(Data([3, 4]), name: "newer", connection: a)
+        let folder = root.appending(path: a.uuidString)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: folder.appending(path: "older").path)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2)], ofItemAtPath: folder.appending(path: "newer").path)
+        let restarted = DeviceCache(root: root, limit: 3)
+        try await restarted.storeData(Data([5]), name: "newer", connection: a)
+        #expect(await restarted.data("older", connection: a) == Data([1, 2]))
+        #expect(await restarted.data("newer", connection: a) == Data([5]))
+    }
+
+    @Test func purgedEvictionCandidateDoesNotBlockWrite() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = DeviceCache(root: root, limit: 2)
+        try await cache.storeData(Data([1, 2]), name: "purged", connection: a)
+        try FileManager.default.removeItem(at: root.appending(path: a.uuidString).appending(path: "purged"))
+        try await cache.storeData(Data([3, 4]), name: "new", connection: a)
+        #expect(await cache.data("new", connection: a) == Data([3, 4]))
+    }
+
+    @Test func removeAllReleasesIndexedSpace() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = DeviceCache(root: root, limit: 4)
+        try await first.storeData(Data([1, 2]), name: "removed", connection: a)
+        try await first.storeData(Data([3, 4]), name: "kept", connection: b)
+        let restarted = DeviceCache(root: root, limit: 4)
+        try await restarted.storeData(Data(), name: "index", connection: b)
+        try await restarted.removeAll(connection: a)
+        try await restarted.storeData(Data([5, 6]), name: "new", connection: b)
+        #expect(await restarted.data("kept", connection: b) == Data([3, 4]))
+        #expect(await restarted.data("new", connection: b) == Data([5, 6]))
     }
 
 }
