@@ -91,4 +91,114 @@ struct MachineTests {
         link.path = "relative"
         #expect(link.url(host: "nas") == nil)
     }
+
+    @Test(arguments: [
+        ("  https://Sonarr.Example.com:8989/sonarr/series/show?tab=history#top  ", "sonarr.example.com"),
+        ("[FD7A::1]:8989", "[fd7a::1]"),
+        ("192.168.1.10:8989/settings", "192.168.1.10")
+    ])
+    func extractsHostFromPastedAddress(input: String, expected: String) throws {
+        #expect(try Machine.host(from: input) == expected)
+    }
+
+    @Test func throwingInitTrimsDefaultsAndRequiresAtLeastOneHost() throws {
+        let localOnly = try Machine(
+            name: "  Home NAS  ",
+            localInput: "  https://nas.local:8989/sonarr/series/show?tab=history  ",
+            secondInput: "   "
+        )
+        #expect(localOnly.name == "Home NAS")
+        #expect(localOnly.local == "nas.local")
+        #expect(localOnly.second == nil)
+
+        let remoteFallback = try Machine(
+            name: "   ",
+            localInput: "",
+            secondInput: "  https://NAS.ts.net:8989/sonarr?tab=history#frag  "
+        )
+        #expect(remoteFallback.name == "nas.ts.net")
+        #expect(remoteFallback.local == nil)
+        #expect(remoteFallback.second == "nas.ts.net")
+
+        let blankNameBoth = try Machine(
+            localInput: "192.168.1.10:8989",
+            secondInput: "nas.ts.net"
+        )
+        #expect(blankNameBoth.name == "192.168.1.10")
+        #expect(blankNameBoth.local == "192.168.1.10")
+        #expect(blankNameBoth.second == "nas.ts.net")
+
+        #expect(throws: AddressProblem.empty) {
+            try Machine(name: "Unused", localInput: "   ", secondInput: "")
+        }
+    }
+
+    @Test(arguments: [
+        ("nas.local", "nas.ts.net:99999", AddressProblem.invalid),
+        ("ftp://nas.local", "nas.ts.net", .unsupportedScheme),
+        ("http://user:pw@nas.local:8989", "nas.ts.net", .containsPassword),
+        ("nas.local", "https://user@nas.ts.net", .containsPassword)
+    ])
+    func invalidSlotBlocksInitEvenWhenOtherSlotIsValid(local: String, second: String, problem: AddressProblem) {
+        #expect(throws: problem) {
+            try Machine(name: "NAS", localInput: local, secondInput: second)
+        }
+    }
+
+    @Test func editPreservesOriginalIDAndClearsBlankedSlot() throws {
+        let original = Machine(name: "NAS", local: "nas.local", second: "nas.ts.net")
+        let updated = try Machine(
+            id: original.id,
+            name: "  Primary NAS  ",
+            localInput: "  [FD7A::1]:8989/sonarr?tab=history  ",
+            secondInput: "   "
+        )
+        #expect(updated.id == original.id)
+        #expect(updated.name == "Primary NAS")
+        #expect(updated.local == "[fd7a::1]")
+        #expect(updated.second == nil)
+        #expect(original.local == "nas.local")
+        #expect(original.second == "nas.ts.net")
+    }
+
+    @Test func throwingInitMatchesStorageInitAndCodable() throws {
+        let id = UUID()
+        let parsed = try Machine(
+            id: id,
+            name: "  Sonarr Box  ",
+            localInput: "https://sonarr.example.com:8989/sonarr/series/show?tab=history",
+            secondInput: "   "
+        )
+        let stored = Machine(id: id, name: "Sonarr Box", local: "sonarr.example.com", second: nil)
+        #expect(parsed == stored)
+
+        let roundTrip = try JSONDecoder().decode(Machine.self, from: JSONEncoder().encode(parsed))
+        #expect(roundTrip == stored)
+    }
+
+    @Test func validatedMachineIntegratesWithLinkedURLsAndOverrides() throws {
+        let machine = try Machine(
+            localInput: "https://nas.local:8989/sonarr/series/show?tab=history",
+            secondInput: "[FD7A::1]:8989/ignored"
+        )
+
+        let link = MachineLink(machineID: machine.id, port: 8989, usesHTTPS: false, path: "sonarr")
+        var connection = ServiceConnection(kind: .sonarr, name: "Sonarr", link: link)
+        connection.resolve(machine)
+        #expect(connection.local?.url.absoluteString == "http://nas.local:8989/sonarr")
+        #expect(connection.second?.url.absoluteString == "http://[fd7a::1]:8989/sonarr")
+
+        let overrideLink = MachineLink(
+            machineID: machine.id,
+            port: 8989,
+            usesHTTPS: true,
+            path: "sonarr",
+            ownLocal: "",
+            ownSecond: "https://example.com/sonarr"
+        )
+        var overridden = ServiceConnection(kind: .sonarr, name: "Sonarr", link: overrideLink)
+        overridden.resolve(machine)
+        #expect(overridden.local == nil)
+        #expect(overridden.second?.url.absoluteString == "https://example.com/sonarr")
+    }
 }
