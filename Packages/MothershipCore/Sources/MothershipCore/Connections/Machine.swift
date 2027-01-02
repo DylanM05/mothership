@@ -43,25 +43,6 @@ public struct Machine: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-/// Editable fields for creating or updating a machine without touching stored state until save succeeds.
-public struct MachineFormModel: Equatable, Sendable {
-    public let id: UUID
-    public var name: String
-    public var local: String
-    public var second: String
-
-    public init(machine: Machine? = nil) {
-        self.id = machine?.id ?? UUID()
-        self.name = machine?.name ?? ""
-        self.local = machine?.local ?? ""
-        self.second = machine?.second ?? ""
-    }
-
-    public func save() throws(AddressProblem) -> Machine {
-        try Machine(id: id, name: name, localInput: local, secondInput: second)
-    }
-}
-
 /// Where a service lives on a machine.
 public struct MachineLink: Codable, Hashable, Sendable {
     public var machineID: UUID
