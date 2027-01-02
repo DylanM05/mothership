@@ -67,7 +67,7 @@ struct SonarrAddressPreviewView: View {
                 .accessibilityLabel(accessibilityLabel)
 
             if let result = Self.preview(for: text.wrappedValue) {
-                previewRow(for: result)
+                previewRow(for: result, text: text)
             }
         } header: {
             Text(title)
@@ -77,7 +77,7 @@ struct SonarrAddressPreviewView: View {
     }
 
     @ViewBuilder
-    private func previewRow(for result: AddressPreviewResult) -> some View {
+    private func previewRow(for result: AddressPreviewResult, text: Binding<String>) -> some View {
         switch result {
         case .valid(let url, let safety):
             VStack(alignment: .leading, spacing: 8) {
@@ -88,9 +88,26 @@ struct SonarrAddressPreviewView: View {
                     Text(url.absoluteString)
                         .font(.footnote.monospaced())
                         .privacySensitive()
-                    Text("Drops recognized page paths (e.g. /settings), queries, and fragments. Check the path prefix.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Check the path prefix. Known page paths, queries and fragments are removed.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let suggestedURL = SonarrAddressPreview.suggestedDefaultPortURL(for: url) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Button("Use port \(String(SonarrAddressPreview.defaultPort))") {
+                            text.wrappedValue = suggestedURL.absoluteString
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.subheadline.weight(.medium))
+
+                        Text("Replaces this field with the inferred base URL on port \(String(SonarrAddressPreview.defaultPort)).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
                 let guidance = Self.safetyGuidance(for: safety)
