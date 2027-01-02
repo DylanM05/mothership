@@ -67,6 +67,8 @@ public actor AddressRouter {
     public var inUse: AddressSlot? {
         guard let remembered, remembered.generation == epoch.current,
               remembered.expires.map({ $0 > now() }) ?? true else { return nil }
+        guard let candidate = candidates.first(where: { $0.slot == remembered.route.slot }),
+              (try? SecretPolicy.check(candidate.address, sendsSecrets: true, tailscaleConnected: tailscaleConnected)) != nil else { return nil }
         return remembered.route.slot
     }
 
@@ -93,6 +95,11 @@ public actor AddressRouter {
             try Task.checkCancellation()
             guard generation == epoch.current else { continue }
             guard selection.expires.map({ $0 > now() }) ?? true else { continue }
+            guard let candidate = candidates.first(where: { $0.slot == selection.route.slot }) else { throw ServiceError.unreachable }
+            if (try? SecretPolicy.check(candidate.address, sendsSecrets: true, tailscaleConnected: tailscaleConnected)) == nil {
+                remembered = nil
+                continue
+            }
             remembered = (selection.route, generation, selection.expires)
             return selection.route
         }
@@ -132,8 +139,12 @@ public actor AddressRouter {
     }
 
     private func finish(_ id: UUID, _ result: Result<Selection, any Error>) {
-        guard running?.id == id else { return }
-        running = nil
+        guard let running, running.id == id else { return }
+        if case let .success(selection) = result, running.generation == epoch.current,
+           selection.expires.map({ $0 > now() }) ?? true {
+            remembered = (selection.route, running.generation, selection.expires)
+        }
+        self.running = nil
         let pending = waiters.values
         waiters.removeAll()
         for waiter in pending { waiter.resume(with: result) }

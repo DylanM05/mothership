@@ -128,6 +128,7 @@ extension AddressRouterTests {
         let retained = try await subject.resolve()
         #expect(retained.slot == .local)
         tunnel.disconnect()
+        #expect(await subject.inUse == nil)
         await #expect(throws: ServiceError.tailscaleOff) { try await retained.transport.send(.init(path: "/data")) }
         await #expect(throws: ServiceError.tailscaleOff) { try await subject.resolve() }
         #expect(await local.requests.count == 1)
