@@ -26,7 +26,19 @@ public struct KeyFormat: Sendable {
     }
 
     /// Extracts candidate keys from OCR lines.
-    /// Input size, line length, word count, and wrapped-line depth are bounded.
+    ///
+    /// Returned values are candidates for manual confirmation only; whitespace between
+    /// adjacent fragments can make a match ambiguous.
+    ///
+    /// Extraction rules:
+    /// - Only exact supported prefixes (`token=`, `Token=`, `apikey=token=`) strip a label
+    ///   and emit a nonmatching `labelBarrier` before a non-empty value, even after a separator.
+    ///   Empty label suffixes remain nonmatching words.
+    /// - Attached `#` inserts a separator and suppresses text through the next whitespace
+    ///   (so patterns such as `Issue #3:token=...` are intentionally ignored).
+    /// - Up to 16 retained words are kept per line after hash suppression; separators and label
+    ///   barriers do not count toward this cap, and lines exceeding it are dropped.
+    /// - Input size, line length, word count, and wrapped-line depth are bounded.
     public func keys(in lines: [String]) -> Set<String> {
         let words = lines.prefix(Self.maxLines).map(Self.words)
         var found = Set<String>()
@@ -35,7 +47,7 @@ public struct KeyFormat: Sendable {
             for start in line.indices {
                 var joined = ""
                 for end in start..<line.endIndex {
-                    let word = line[end]
+                    guard case let .word(word) = line[end] else { break }
                     guard joined.unicodeScalars.count + word.unicodeScalars.count <= length else { break }
                     joined += word
                     if let key = match(joined) { found.insert(key) }
@@ -44,16 +56,32 @@ public struct KeyFormat: Sendable {
             }
         }
 
-        // A narrow box wraps a long key, so its remainder stands alone on the lines below.
+        // A narrow box wraps a long key across lines. Accept a single-word continuation or one ending
+        // at a separator; allow further words after that separator only when the start word carried
+        // an explicit supported token prefix.
         for start in words.indices {
-            guard var joined = words[start].last else { continue }
+            let line = words[start]
+            guard case let .word(initial)? = line.last else { continue }
+            let hasTokenPrefix = line.dropLast().last == .labelBarrier
+            var joined = initial
             for next in words[(start + 1)...].prefix(Self.maxWrappedContinuations) {
-                guard next.count == 1 else { break }
-                let segment = next[0]
+                guard case let .word(segment)? = next.first else { break }
+                let endsWithBoundary: Bool
+                if next.count == 1 {
+                    endsWithBoundary = false
+                } else if next.count == 2, next[1] == .separator {
+                    endsWithBoundary = true
+                } else if next.count > 2, next[1] == .separator, hasTokenPrefix {
+                    endsWithBoundary = true
+                } else {
+                    break
+                }
                 guard joined.unicodeScalars.count + segment.unicodeScalars.count <= length else { break }
                 joined += segment
-                guard let key = match(joined) else { continue }
-                found.insert(key)
+                if let key = match(joined) {
+                    found.insert(key)
+                }
+                if endsWithBoundary { break }
             }
         }
 
@@ -90,7 +118,14 @@ public struct KeyFormat: Sendable {
         "\u{0458}": "j"  // ј -> j
     ]
 
+    private enum Token: Equatable {
+        case word(String)
+        case separator
+        case labelBarrier
+    }
+
     private static let separators: Set<Character> = [":", "\"", "'", "<", ">", "&", "?", ",", ";"]
+    private static let tokenPrefixes = ["apikey=token=", "token=", "Token="]
 
     private static let hexFixes: [Unicode.Scalar: Unicode.Scalar] = [
         "O": "0", "o": "0", "Q": "0",
@@ -100,7 +135,14 @@ public struct KeyFormat: Sendable {
         "g": "9", "q": "9"
     ]
 
-    private static func words(_ line: String) -> [String] {
+    private static func tokenSuffix(_ token: String) -> Substring? {
+        for prefix in tokenPrefixes where token.hasPrefix(prefix) {
+            return token.dropFirst(prefix.count)
+        }
+        return nil
+    }
+
+    private static func words(_ line: String) -> [Token] {
         let bounded = line.unicodeScalars.prefix(maxLineScalars + 1)
         guard bounded.count <= maxLineScalars else { return [] }
         var normalized = String.UnicodeScalarView()
@@ -108,27 +150,65 @@ public struct KeyFormat: Sendable {
         for scalar in bounded {
             normalized.append(lookalikes[scalar] ?? scalar)
         }
-        let parts = String(normalized)
-            .split(whereSeparator: { $0.isWhitespace || separators.contains($0) })
-            .prefix(maxWordsPerLine + 1)
-        guard parts.count <= maxWordsPerLine else { return [] }
 
-        var result: [String] = []
-        result.reserveCapacity(parts.count)
-        for part in parts {
-            if part.contains("oken=") {
-                if let last = part.split(separator: "=", omittingEmptySubsequences: false).last, !last.isEmpty {
-                    // Preserve a nonmatching boundary before the labeled value so it cannot join a preceding fragment.
-                    result.append("=")
-                    result.append(String(last))
-                } else {
-                    // Keep empty label suffixes as nonmatching boundaries so surrounding fragments cannot join.
-                    result.append(String(part))
-                }
-            } else {
-                result.append(String(part))
+        var result: [Token] = []
+        var wordCount = 0
+        var token = ""
+        var suppressHashText = false
+
+        func appendSeparator() {
+            if result.last != .separator {
+                result.append(.separator)
             }
         }
+
+        func appendLabelBarrier() {
+            if result.last != .labelBarrier {
+                result.append(.labelBarrier)
+            }
+        }
+
+        func flushToken() -> Bool {
+            guard !token.isEmpty else { return true }
+            wordCount += 1
+            guard wordCount <= maxWordsPerLine else { return false }
+            if let value = tokenSuffix(token) {
+                if !value.isEmpty {
+                    // Preserve a nonmatching barrier before the labeled value so it cannot join a preceding fragment.
+                    appendLabelBarrier()
+                    result.append(.word(String(value)))
+                } else {
+                    // Keep empty label suffixes as nonmatching words so surrounding fragments cannot join.
+                    result.append(.word(token))
+                }
+            } else {
+                result.append(.word(token))
+            }
+            token.removeAll(keepingCapacity: true)
+            return true
+        }
+
+        for char in String(normalized) {
+            if suppressHashText {
+                if char.isWhitespace {
+                    suppressHashText = false
+                }
+                continue
+            }
+            if char == "#" {
+                guard flushToken() else { return [] }
+                appendSeparator()
+                suppressHashText = true
+            } else if separators.contains(char) {
+                guard flushToken() else { return [] }
+                appendSeparator()
+            } else if char.isWhitespace {
+                guard flushToken() else { return [] }
+            } else {
+                token.append(char)
+            }
+        }
+        guard flushToken() else { return [] }
         return result
     }
 
