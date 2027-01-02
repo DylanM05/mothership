@@ -73,6 +73,7 @@ struct AddressRouterTests {
         _ = try await subject.resolve()
         #expect(await local.requests.count == 1)
         clock.advance(.seconds(1))
+        await #expect(throws: ServiceError.cancelled) { try await old.transport.send(.init(path: "/data")) }
         _ = try await subject.resolve()
         #expect(await local.requests.count == 2)
         subject.invalidateNetwork()
@@ -124,8 +125,10 @@ extension AddressRouterTests {
                                     tailscaleConnected: { tunnel.connected }, headStart: .seconds(1)) {
             $0 == home ? local : second
         }
-        #expect(try await subject.resolve().slot == .local)
+        let retained = try await subject.resolve()
+        #expect(retained.slot == .local)
         tunnel.disconnect()
+        await #expect(throws: ServiceError.tailscaleOff) { try await retained.transport.send(.init(path: "/data")) }
         await #expect(throws: ServiceError.tailscaleOff) { try await subject.resolve() }
         #expect(await local.requests.count == 1)
     }
@@ -137,5 +140,52 @@ extension AddressRouterTests {
             UnknownErrorTransport()
         }
         await #expect(throws: ServiceError.unreachable) { try await subject.resolve() }
+    }
+}
+
+private actor GatedRouterTransport: ServiceTransport {
+    private(set) var starts = 0
+    private(set) var cancellations = 0
+    private var started: [CheckedContinuation<Void, Never>] = []
+    func waitForStart() async {
+        if starts > 0 { return }
+        await withCheckedContinuation { started.append($0) }
+    }
+    func send(_ request: ServiceRequest) async throws -> ServiceResponse {
+        starts += 1
+        let current = starts
+        let waiting = started
+        started.removeAll()
+        for continuation in waiting { continuation.resume() }
+        if current == 1 {
+            do { try await Task.sleep(for: .seconds(60)) }
+            catch { cancellations += 1; throw error }
+        }
+        return .init(status: 200, data: Data("ok".utf8))
+    }
+}
+
+extension AddressRouterTests {
+    @Test func cancellingLastWaiterCancelsProbe() async throws {
+        let gate = GatedRouterTransport()
+        let connection = ServiceConnection(kind: .sonarr, name: "Test", local: .init(url: URL(string: "https://home")!))
+        let subject = AddressRouter(connection: connection, probe: IdentityProbe(path: "/") { _ in true }) { _ in gate }
+        let task = Task { try await subject.resolve() }
+        await gate.waitForStart()
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try await subject.resolve().slot == .local)
+        #expect(await gate.starts == 2)
+    }
+
+    @Test func invalidationWakesWaiterAndStartsFreshProbe() async throws {
+        let gate = GatedRouterTransport()
+        let connection = ServiceConnection(kind: .sonarr, name: "Test", local: .init(url: URL(string: "https://home")!))
+        let subject = AddressRouter(connection: connection, probe: IdentityProbe(path: "/") { _ in true }) { _ in gate }
+        let task = Task { try await subject.resolve() }
+        await gate.waitForStart()
+        subject.invalidateNetwork()
+        #expect(try await task.value.slot == .local)
+        #expect(await gate.starts == 2)
     }
 }

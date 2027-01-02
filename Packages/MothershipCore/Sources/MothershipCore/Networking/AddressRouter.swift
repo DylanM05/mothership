@@ -20,6 +20,8 @@ public enum AddressRouterError: Error, Equatable, Sendable {
 }
 
 public actor AddressRouter {
+    /// Injected transports must enforce destination approval and cooperate with cancellation and request timeouts.
+    /// Returned transports recheck route policy before each send.
     public struct Route: Sendable {
         public let slot: AddressSlot
         public let transport: any ServiceTransport
@@ -38,8 +40,13 @@ public actor AddressRouter {
     private let tailscaleConnected: @Sendable () -> Bool
     private let headStart: Duration
     private nonisolated let epoch = RouteEpoch()
+    private struct Selection: Sendable {
+        let route: Route
+        let expires: ContinuousClock.Instant?
+    }
     private var remembered: (route: Route, generation: UUID, expires: ContinuousClock.Instant?)?
-    private var running: (id: UUID, generation: UUID, task: Task<Route, any Error>)?
+    private var running: (id: UUID, generation: UUID, task: Task<Void, Never>)?
+    private var waiters: [UUID: CheckedContinuation<Selection, any Error>] = [:]
 
     public init(connection: ServiceConnection, probe: IdentityProbe,
                 now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
@@ -75,33 +82,83 @@ public actor AddressRouter {
                 }
                 self.remembered = nil
             }
-            if running?.generation != generation {
-                running?.task.cancel()
-                running = (UUID(), generation, Task { try await find(generation) })
+            let selection: Selection
+            do {
+                selection = try await waitForSelection(generation)
+            } catch {
+                try Task.checkCancellation()
+                if generation != epoch.current { continue }
+                throw error
             }
-            guard let pending = running else { throw ServiceError.cancelled }
-            let result = await pending.task.result
-            if running?.id == pending.id { running = nil }
             try Task.checkCancellation()
             guard generation == epoch.current else { continue }
-            let route = try result.get()
-            let unencrypted = candidates.contains { $0.slot == route.slot && $0.unencrypted }
-            remembered = (route, generation, unencrypted ? now() + .seconds(5) : nil)
-            return route
+            guard selection.expires.map({ $0 > now() }) ?? true else { continue }
+            remembered = (selection.route, generation, selection.expires)
+            return selection.route
         }
         throw ServiceError.cancelled
     }
 
-    public nonisolated func invalidateNetwork() { epoch.invalidate() }
+    private func waitForSelection(_ generation: UUID) async throws -> Selection {
+        let waiter = UUID()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                wakeStaleWaiters()
+                guard generation == epoch.current else {
+                    continuation.resume(throwing: ServiceError.cancelled)
+                    return
+                }
+                waiters[waiter] = continuation
+                if running?.generation != generation {
+                    running?.task.cancel()
+                    let id = UUID()
+                    let task = Task {
+                        do { self.finish(id, .success(try await self.find(generation))) }
+                        catch { self.finish(id, .failure(error)) }
+                    }
+                    running = (id, generation, task)
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(waiter) }
+        }
+    }
+
+    private func cancelWaiter(_ id: UUID) {
+        guard let waiter = waiters.removeValue(forKey: id) else { return }
+        waiter.resume(throwing: CancellationError())
+        if waiters.isEmpty { running?.task.cancel(); running = nil }
+    }
+
+    private func finish(_ id: UUID, _ result: Result<Selection, any Error>) {
+        guard running?.id == id else { return }
+        running = nil
+        let pending = waiters.values
+        waiters.removeAll()
+        for waiter in pending { waiter.resume(with: result) }
+    }
+
+    public nonisolated func invalidateNetwork() {
+        epoch.invalidate()
+        Task { await wakeStaleWaiters() }
+    }
     public nonisolated func revoke() {
         epoch.invalidate(permanent: true)
-        Task { await stopChecking() }
+        Task { await wakeStaleWaiters() }
     }
-    private func stopChecking() { running?.task.cancel() }
+    private func wakeStaleWaiters() {
+        guard let running, running.generation != epoch.current else { return }
+        running.task.cancel()
+        self.running = nil
+        let pending = waiters.values
+        waiters.removeAll()
+        for waiter in pending { waiter.resume(throwing: ServiceError.cancelled) }
+    }
 
     private enum Event: Sendable { case answer(Int, (any Error)?), waited }
 
-    private func find(_ generation: UUID) async throws -> Route {
+    private func find(_ generation: UUID) async throws -> Selection {
         let choices = candidates.map { candidate in
             (candidate, GuardedTransport(base: makeTransport(candidate.address),
                                          permit: RoutePermit(epoch: epoch, generation: generation)))
@@ -126,7 +183,12 @@ public actor AddressRouter {
                 switch event {
                 case .waited: startNext()
                 case let .answer(index, nil):
-                    return Route(slot: choices[index].0.slot, transport: choices[index].1)
+                    let candidate = choices[index].0
+                    try RoutePermit(epoch: epoch, generation: generation).check()
+                    let expires = candidate.unencrypted ? now() + .seconds(5) : nil
+                    let transport = EligibleTransport(base: choices[index].1, address: candidate.address,
+                                                      expires: expires, now: now, tailscaleConnected: tailscaleConnected)
+                    return Selection(route: Route(slot: candidate.slot, transport: transport), expires: expires)
                 case let .answer(_, error?):
                     finished += 1
                     errors.append(error)
@@ -144,7 +206,10 @@ public actor AddressRouter {
             try SecretPolicy.check(candidate.address, sendsSecrets: true, tailscaleConnected: tailscaleConnected)
             let request = ServiceRequest(method: "GET", path: probe.path, timeout: 10, sendsKey: false)
             let response = try await transport.send(request)
-            return probe.matches(response) ? nil : AddressRouterError.identityMismatch
+            guard probe.matches(response) else { return AddressRouterError.identityMismatch }
+            try SecretPolicy.check(candidate.address, sendsSecrets: true, tailscaleConnected: tailscaleConnected)
+            try transport.permit.check()
+            return nil
         } catch {
             return ServiceError.transportFailure(error)
         }
@@ -161,5 +226,20 @@ public actor AddressRouter {
         case .redirectBlocked: return 2
         default: return 0
         }
+    }
+}
+
+private struct EligibleTransport: ServiceTransport {
+    let base: GuardedTransport
+    let address: ServiceAddress
+    let expires: ContinuousClock.Instant?
+    let now: @Sendable () -> ContinuousClock.Instant
+    let tailscaleConnected: @Sendable () -> Bool
+
+    func send(_ request: ServiceRequest) async throws -> ServiceResponse {
+        try base.permit.check()
+        guard expires.map({ $0 > now() }) ?? true else { throw ServiceError.cancelled }
+        try SecretPolicy.check(address, sendsSecrets: request.sendsKey, tailscaleConnected: tailscaleConnected)
+        return try await base.send(request)
     }
 }
