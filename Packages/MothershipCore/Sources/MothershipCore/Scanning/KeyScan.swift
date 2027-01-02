@@ -129,6 +129,7 @@ public struct KeyFormat: Sendable {
         var wordCount = 0
         var token = ""
         var terminatesOnHash = false
+        var suppressHashText = false
 
         func appendSeparator() {
             if result.last != .separator {
@@ -167,18 +168,21 @@ public struct KeyFormat: Sendable {
         }
 
         for char in String(normalized) {
+            if suppressHashText {
+                if char.isWhitespace {
+                    suppressHashText = false
+                }
+                continue
+            }
             if char == "#" {
-                let isFragment = !token.isEmpty || terminatesOnHash
                 guard flushToken() else { return [] }
                 appendSeparator()
-                if isFragment {
+                if terminatesOnHash {
                     // Treat fragment identifiers in URL/token context as hard line terminators.
                     break
                 }
+                suppressHashText = true
             } else if separators.contains(char) {
-                if char == "?" || char == "&" {
-                    terminatesOnHash = true
-                }
                 guard flushToken() else { return [] }
                 appendSeparator()
             } else if char.isWhitespace {
