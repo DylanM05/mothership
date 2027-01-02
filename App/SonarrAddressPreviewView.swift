@@ -11,7 +11,7 @@ struct SonarrAddressPreviewView: View {
             Form {
                 Section {
                     Label {
-                        Text("Preview only. Nothing is saved or sent over the network. This screen does not check reachability, service identity, or certificate trust.")
+                        Text("Preview only. Nothing is saved or sent. Does not verify reachability, identity, or certificates.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } icon: {
@@ -24,7 +24,7 @@ struct SonarrAddressPreviewView: View {
                     title: "Local address (optional)",
                     prompt: "e.g. 192.168.1.10:8989",
                     accessibilityLabel: "Local Sonarr address",
-                    footer: "Optional. Sonarr commonly uses port 8989 on a home network. Leave out usernames, passwords, and API keys.",
+                    footer: "Optional. Sonarr commonly uses port 8989 on a home network. Leave out credentials, API keys, and secrets, including in paths.",
                     text: $localAddress
                 )
 
@@ -32,7 +32,7 @@ struct SonarrAddressPreviewView: View {
                     title: "Remote address (optional)",
                     prompt: "e.g. sonarr.example.com/sonarr",
                     accessibilityLabel: "Remote Sonarr address",
-                    footer: "Optional. For an HTTPS reverse proxy, include any path prefix such as /sonarr. Both addresses should point to the same Sonarr instance.",
+                    footer: "Optional. Include any reverse-proxy path prefix such as /sonarr. Both addresses should reach the same instance.",
                     text: $remoteAddress
                 )
             }
@@ -82,13 +82,15 @@ struct SonarrAddressPreviewView: View {
         case .valid(let url, let safety):
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Normalized base URL")
+                    Text("Inferred base URL")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Text(url.absoluteString)
                         .font(.footnote.monospaced())
-                        .textSelection(.enabled)
                         .privacySensitive()
+                    Text("Drops recognized page paths (e.g. /settings), queries, and fragments. Check the path prefix.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 let guidance = Self.safetyGuidance(for: safety)
@@ -179,7 +181,7 @@ struct SonarrAddressPreviewView: View {
         case .publicPlain:
             Guidance(
                 title: "Public plain HTTP warning",
-                detail: "Never send credentials over plain HTTP to a public address. Switch to HTTPS or use a VPN tunnel such as Tailscale.",
+                detail: "Do not send credentials over plain HTTP to a public address. Use HTTPS or a Tailscale address with an active tunnel.",
                 systemImage: "exclamationmark.triangle.fill",
                 tint: .red
             )
@@ -203,7 +205,7 @@ struct SonarrAddressPreviewView: View {
         case .containsPassword:
             (
                 "Leave credentials out of the URL",
-                "Remove the username and password from the address. Never enter API keys or passwords here."
+                "Remove the username and password. Leave secrets and API keys out, including in paths."
             )
         }
     }
