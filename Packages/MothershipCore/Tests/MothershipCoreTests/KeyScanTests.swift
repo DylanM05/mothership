@@ -87,9 +87,11 @@ import Testing
         // Key placed beyond the 16-word-per-line cap is ignored.
         let wideLine = (Array(repeating: "w", count: 16) + [sample]).joined(separator: " ")
         #expect(format.keys(in: [wideLine]).isEmpty)
-        // Oversized line with leading padding is bounded without unbounded processing.
+        // Oversized line with leading padding is rejected instead of truncating a prefix into a key.
         let oversized = String(repeating: "x", count: 2048) + " " + sample
         #expect(format.keys(in: [oversized]).isEmpty)
+        let truncatedToken = String(repeating: " ", count: 992) + sample + "0"
+        #expect(format.keys(in: [truncatedToken]).isEmpty)
     }
 
     @Test func votesRequireFourAgreeingFramesAndRejectNearTies() {
@@ -159,7 +161,7 @@ import Testing
             .infinite,
             CGRect(x: 2, y: 2, width: 1, height: 1),
             CGRect(x: 0, y: 0, width: -0.5, height: 0.5),
-            CGRect(x: .nan, y: 0, width: 1, height: 1)
+            CGRect(x: CGFloat.nan, y: 0, width: 1, height: 1)
         ]
         for region in invalidRegions {
             #expect(KeyReader.lines(in: buffer, orientation: .up, region: region).isEmpty)

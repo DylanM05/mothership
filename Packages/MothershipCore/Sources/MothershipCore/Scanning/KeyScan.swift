@@ -50,10 +50,8 @@ public struct KeyFormat: Sendable {
                 guard next.count == 1 else { break }
                 let segment = next[0]
                 guard joined.unicodeScalars.count + segment.unicodeScalars.count <= length else { break }
-                let part = match(joined)
                 joined += segment
                 guard let key = match(joined) else { continue }
-                if let part { found.remove(part) }
                 found.insert(key)
             }
         }
@@ -102,7 +100,8 @@ public struct KeyFormat: Sendable {
     ]
 
     private static func words(_ line: String) -> [String] {
-        let bounded = line.unicodeScalars.prefix(maxLineScalars)
+        let bounded = line.unicodeScalars.prefix(maxLineScalars + 1)
+        guard bounded.count <= maxLineScalars else { return [] }
         var normalized = String.UnicodeScalarView()
         normalized.reserveCapacity(bounded.count)
         for scalar in bounded {
@@ -264,17 +263,12 @@ public enum KeyReader {
         return read(VNImageRequestHandler(cvPixelBuffer: buffer, orientation: orientation), region: safeRegion)
     }
 
-    static func lines(in image: CGImage) -> [String] {
-        guard image.width > 0, image.height > 0 else { return [] }
-        return read(VNImageRequestHandler(cgImage: image), region: fullRegion)
-    }
-
     private static func clampedRegion(_ region: CGRect) -> CGRect? {
         guard !region.isNull, !region.isInfinite, !region.isEmpty else { return nil }
         let components = [region.origin.x, region.origin.y, region.size.width, region.size.height]
-        guard components.allSatisfy(\.isFinite), region.width > 0, region.height > 0 else { return nil }
+        guard components.allSatisfy(\.isFinite), region.size.width > 0, region.size.height > 0 else { return nil }
         let clipped = region.intersection(fullRegion)
-        guard !clipped.isNull, !clipped.isEmpty, clipped.width > 0, clipped.height > 0 else { return nil }
+        guard !clipped.isNull, !clipped.isEmpty, clipped.size.width > 0, clipped.size.height > 0 else { return nil }
         return clipped
     }
 
