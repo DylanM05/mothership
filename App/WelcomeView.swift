@@ -3,6 +3,7 @@ import SwiftUI
 
 struct WelcomeView: View {
     let buildInfo: BuildInfo?
+    @State private var showsSonarrPreview = false
 
     var body: some View {
         ScrollView {
@@ -27,12 +28,21 @@ struct WelcomeView: View {
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
+
+                Button("Preview Sonarr addresses") {
+                    showsSonarrPreview = true
+                }
+                .buttonStyle(.bordered)
+                .padding(.top, 8)
             }
             .multilineTextAlignment(.center)
             .padding()
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.center)
+        .sheet(isPresented: $showsSonarrPreview) {
+            SonarrAddressPreviewView()
+        }
     }
 }
 
