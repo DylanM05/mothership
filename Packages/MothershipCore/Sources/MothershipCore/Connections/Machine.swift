@@ -60,8 +60,7 @@ public struct MachineLink: Codable, Hashable, Sendable {
         self.machineID = machineID
         self.port = port
         self.usesHTTPS = usesHTTPS
-        let parts = path.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "/")
-        self.path = parts.isEmpty ? "" : "/" + parts.joined(separator: "/")
+        self.path = Self.normalizedPath(path)
     }
 
     /// Creates a machine link from raw form inputs.
@@ -71,11 +70,7 @@ public struct MachineLink: Codable, Hashable, Sendable {
     public init(machineID: UUID, portInput: String, usesHTTPS: Bool = false, path: String = "",
                 ownLocal: String? = nil, ownSecond: String? = nil) throws(AddressProblem) {
         let port = try Self.validatedPort(portInput)
-        let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedPath.unicodeScalars.starts(with: "//".unicodeScalars),
-              trimmedPath.range(of: "://", options: .literal) == nil else {
-            throw .invalid
-        }
+        try Self.validateRawPath(path)
         let localOverride = try Self.validatedOverride(ownLocal, port: port)
         let secondOverride = try Self.validatedOverride(ownSecond, port: port)
         self.init(
@@ -86,23 +81,12 @@ public struct MachineLink: Codable, Hashable, Sendable {
             ownLocal: localOverride,
             ownSecond: secondOverride
         )
-        try Self.validateDecodedPath(self.path)
-        let hasValidPrefix = self.path.isEmpty || (
-            self.path.hasPrefix("/")
-                && self.path.range(of: "//", options: .literal) == nil
-        )
-        let reopened = MachineLink(machineID: machineID, port: port, usesHTTPS: usesHTTPS, path: self.path)
-        guard hasValidPrefix,
-              self.path.trimmingCharacters(in: .whitespacesAndNewlines) == self.path,
-              reopened.path == self.path,
-              url(host: "localhost") != nil else {
-            throw .invalid
-        }
+        try Self.validateNormalizedPath(self.path)
     }
 
     private static let unsafePathScalars: Set<Unicode.Scalar> = ["?", "#", "@", "\\"]
 
-    private static func validatedPort(_ input: String) throws(AddressProblem) -> Int {
+    fileprivate static func validatedPort(_ input: String) throws(AddressProblem) -> Int {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               trimmed.allSatisfy({ $0.isASCII && $0.isNumber }),
@@ -111,6 +95,39 @@ public struct MachineLink: Codable, Hashable, Sendable {
             throw .invalid
         }
         return port
+    }
+
+    fileprivate static func validatePath(_ path: String) throws(AddressProblem) {
+        try validateRawPath(path)
+        try validateNormalizedPath(normalizedPath(path))
+    }
+
+    private static func normalizedPath(_ path: String) -> String {
+        let parts = path.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "/")
+        return parts.isEmpty ? "" : "/" + parts.joined(separator: "/")
+    }
+
+    private static func validateRawPath(_ path: String) throws(AddressProblem) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.unicodeScalars.starts(with: "//".unicodeScalars),
+              trimmed.range(of: "://", options: .literal) == nil else {
+            throw .invalid
+        }
+    }
+
+    private static func validateNormalizedPath(_ path: String) throws(AddressProblem) {
+        try validateDecodedPath(path)
+        let hasValidPrefix = path.isEmpty || (
+            path.hasPrefix("/") && path.range(of: "//", options: .literal) == nil
+        )
+        var parts = URLComponents()
+        parts.path = path
+        guard hasValidPrefix,
+              path.trimmingCharacters(in: .whitespacesAndNewlines) == path,
+              normalizedPath(path) == path,
+              parts.url != nil else {
+            throw .invalid
+        }
     }
 
     private static func validateDecodedPath(_ path: String) throws(AddressProblem) {
@@ -129,7 +146,7 @@ public struct MachineLink: Codable, Hashable, Sendable {
         guard !hasDotSegment else { throw .invalid }
     }
 
-    private static func validatedOverride(_ input: String?, port: Int) throws(AddressProblem) -> String? {
+    fileprivate static func validatedOverride(_ input: String?, port: Int?) throws(AddressProblem) -> String? {
         guard let input else { return nil }
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -139,7 +156,7 @@ public struct MachineLink: Codable, Hashable, Sendable {
             throw .invalid
         }
         try validateDecodedPath(decodedPath)
-        if !AddressParser.hasExplicitScheme(trimmed), url.scheme == "http", url.port == nil {
+        if let port, !AddressParser.hasExplicitScheme(trimmed), url.scheme == "http", url.port == nil {
             parts.port = port
         }
         guard let result = parts.url else { throw .invalid }
@@ -222,6 +239,11 @@ public struct MachineLinkFormEvaluation: Equatable, Sendable {
     public let preview: MachineLinkPreview?
     public let missingResolvedAddress: Bool
 
+    public var hasFieldProblems: Bool {
+        localHostProblem != nil || remoteHostProblem != nil || portProblem != nil || pathProblem != nil
+            || localOverrideProblem != nil || remoteOverrideProblem != nil
+    }
+
     /// Constructs `Machine` and `MachineLink` once on the valid fast path; diagnoses fields only on error.
     public static func evaluate(
         machineID: UUID,
@@ -264,33 +286,25 @@ public struct MachineLinkFormEvaluation: Equatable, Sendable {
         }
 
         let localHostProblem = localHostEmpty ? nil : validate { () throws(AddressProblem) -> Void in
-            _ = try Machine(id: machineID, localInput: localHost, secondInput: "")
+            _ = try Machine.host(from: localHost)
         }
         let remoteHostProblem = remoteHostEmpty ? nil : validate { () throws(AddressProblem) -> Void in
-            _ = try Machine(id: machineID, localInput: "", secondInput: remoteHost)
+            _ = try Machine.host(from: remoteHost)
         }
 
+        var port: Int?
         let portProblem = validate { () throws(AddressProblem) -> Void in
-            _ = try MachineLink(machineID: machineID, portInput: portInput)
+            port = try MachineLink.validatedPort(portInput)
         }
-        let pathProblem = portProblem == nil ? validate { () throws(AddressProblem) -> Void in
-            _ = try MachineLink(machineID: machineID, portInput: portInput, usesHTTPS: usesHTTPS, path: basePath)
-        } : nil
-
-        let localOverrideProblem = overrideProblem(
-            machineID: machineID,
-            portInput: portInput,
-            portValid: portProblem == nil,
-            input: localOverride,
-            isLocal: true
-        )
-        let remoteOverrideProblem = overrideProblem(
-            machineID: machineID,
-            portInput: portInput,
-            portValid: portProblem == nil,
-            input: remoteOverride,
-            isLocal: false
-        )
+        let pathProblem = validate { () throws(AddressProblem) -> Void in
+            try MachineLink.validatePath(basePath)
+        }
+        let localOverrideProblem = validate { () throws(AddressProblem) -> Void in
+            _ = try MachineLink.validatedOverride(localOverride, port: port)
+        }
+        let remoteOverrideProblem = validate { () throws(AddressProblem) -> Void in
+            _ = try MachineLink.validatedOverride(remoteOverride, port: port)
+        }
 
         return Self(
             localHostEmpty: localHostEmpty,
@@ -305,28 +319,6 @@ public struct MachineLinkFormEvaluation: Equatable, Sendable {
             preview: nil,
             missingResolvedAddress: false
         )
-    }
-
-    private static func overrideProblem(
-        machineID: UUID,
-        portInput: String,
-        portValid: Bool,
-        input: String?,
-        isLocal: Bool
-    ) -> AddressProblem? {
-        guard portValid,
-              let input,
-              !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return nil
-        }
-        return validate { () throws(AddressProblem) -> Void in
-            _ = try MachineLink(
-                machineID: machineID,
-                portInput: portInput,
-                ownLocal: isLocal ? input : nil,
-                ownSecond: isLocal ? nil : input
-            )
-        }
     }
 
     private static func validate(_ block: () throws(AddressProblem) -> Void) -> AddressProblem? {

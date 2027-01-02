@@ -551,6 +551,7 @@ struct MachineTests {
         #expect(valid.pathProblem == nil)
         #expect(valid.localOverrideProblem == nil)
         #expect(valid.remoteOverrideProblem == nil)
+        #expect(!valid.hasFieldProblems)
         #expect(!valid.missingResolvedAddress)
         #expect(valid.preview?.local?.absoluteString == "http://192.168.1.10:8989/sonarr")
         #expect(valid.preview?.second?.absoluteString == "https://sonarr.example.com/sonarr")
@@ -590,6 +591,7 @@ struct MachineTests {
         #expect(missingHost.missingMachineHost)
         #expect(missingHost.localHostProblem == nil)
         #expect(missingHost.remoteHostProblem == nil)
+        #expect(!missingHost.hasFieldProblems)
         #expect(missingHost.preview == nil)
         #expect(!missingHost.missingResolvedAddress)
 
@@ -609,6 +611,7 @@ struct MachineTests {
         #expect(fieldErrors.pathProblem == .invalid)
         #expect(fieldErrors.localOverrideProblem == .containsPassword)
         #expect(fieldErrors.remoteOverrideProblem == .invalid)
+        #expect(fieldErrors.hasFieldProblems)
         #expect(fieldErrors.preview == nil)
         #expect(!fieldErrors.missingResolvedAddress)
 
@@ -620,11 +623,52 @@ struct MachineTests {
             usesHTTPS: false,
             basePath: "/sonarr/../admin",
             localOverride: "sonarr.example.com:70000",
-            remoteOverride: nil
+            remoteOverride: "https://user@sonarr.example.com"
         )
         #expect(badPort.portProblem == .invalid)
-        #expect(badPort.pathProblem == nil)
-        #expect(badPort.localOverrideProblem == nil)
+        #expect(badPort.pathProblem == .invalid)
+        #expect(badPort.localOverrideProblem == .invalid)
+        #expect(badPort.remoteOverrideProblem == .containsPassword)
+        #expect(badPort.hasFieldProblems)
         #expect(badPort.preview == nil)
+        #expect(!badPort.missingResolvedAddress)
+    }
+
+    @Test func formEvaluationWithholdsBothURLsUntilFieldsAreFixed() {
+        let id = UUID()
+
+        func evaluate(port: String, remoteOverride: String) -> MachineLinkFormEvaluation {
+            MachineLinkFormEvaluation.evaluate(
+                machineID: id,
+                localHost: "192.168.1.10",
+                remoteHost: "",
+                portInput: port,
+                usesHTTPS: false,
+                basePath: "/sonarr",
+                localOverride: "192.168.1.55/sonarr",
+                remoteOverride: remoteOverride
+            )
+        }
+
+        let invalidPort = evaluate(port: "0", remoteOverride: "ftp://sonarr.example.com")
+        #expect(invalidPort.portProblem == .invalid)
+        #expect(invalidPort.pathProblem == nil)
+        #expect(invalidPort.localOverrideProblem == nil)
+        #expect(invalidPort.remoteOverrideProblem == .unsupportedScheme)
+        #expect(invalidPort.preview == nil)
+
+        let invalidRemote = evaluate(port: "8989", remoteOverride: "ftp://sonarr.example.com")
+        #expect(invalidRemote.portProblem == nil)
+        #expect(invalidRemote.localOverrideProblem == nil)
+        #expect(invalidRemote.remoteOverrideProblem == .unsupportedScheme)
+        #expect(invalidRemote.hasFieldProblems)
+        #expect(invalidRemote.preview == nil)
+        #expect(!invalidRemote.missingResolvedAddress)
+
+        let recovered = evaluate(port: "8989", remoteOverride: "sonarr.example.com/sonarr")
+        #expect(!recovered.hasFieldProblems)
+        #expect(!recovered.missingResolvedAddress)
+        #expect(recovered.preview?.local?.absoluteString == "http://192.168.1.55:8989/sonarr")
+        #expect(recovered.preview?.second?.absoluteString == "https://sonarr.example.com/sonarr")
     }
 }
