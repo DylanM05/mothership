@@ -86,7 +86,7 @@ import Testing
         }
         let alreadyCancelled = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            try await before.send(probe)
+            return try await before.send(probe)
         }
         await #expect(throws: ServiceError.cancelled) { try await alreadyCancelled.value }
 
@@ -98,4 +98,30 @@ import Testing
         await #expect(throws: ServiceError.cancelled) { try await cancelledDuringExchange.value }
     }
 
+    @Test func boundsBodyAndSetsResourceDeadline() async {
+        #expect(HTTPProbeTransport.configuration().timeoutIntervalForResource == 30)
+        let transport = HTTPProbeTransport(address: address) { request, _ in
+            (Data(count: HTTPProbeTransport.bodyLimit + 1), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await #expect(throws: HTTPProbeError.bodyTooLarge) { try await transport.send(probe) }
+    }
+
+    @Test func detectsTunnelLossDuringExchange() async {
+        let state = TunnelState()
+        let transport = HTTPProbeTransport(address: ServiceAddress(url: URL(string: "http://100.64.0.1")!),
+                                           tailscaleConnected: { state.connected }) { request, _ in
+            state.disconnect()
+            return (Data(), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await #expect(throws: ServiceError.tailscaleOff) { try await transport.send(probe) }
+    }
+
+}
+
+
+private final class TunnelState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = true
+    var connected: Bool { lock.withLock { value } }
+    func disconnect() { lock.withLock { value = false } }
 }
