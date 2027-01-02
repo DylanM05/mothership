@@ -121,7 +121,7 @@ public actor AddressRouter {
                     return
                 }
                 waiters[waiter] = continuation
-                if running?.generation != generation || (excluding != nil && running?.excluding != excluding) {
+                if running?.generation != generation {
                     running?.task.cancel()
                     let id = UUID()
                     let task = Task {
@@ -185,7 +185,13 @@ public actor AddressRouter {
            remembered.expires.map({ $0 > now() }) ?? true {
             return remembered.route
         }
-        drop(route)
+        if let running, running.generation == route.generation {
+            guard running.excluding == route.slot else { throw ServiceError.unreachable }
+        } else {
+            guard remembered?.route.id == route.id,
+                  remembered?.generation == route.generation else { throw ServiceError.unreachable }
+            drop(route)
+        }
         let selection = try await waitForSelection(route.generation, excluding: route.slot)
         try Task.checkCancellation()
         guard route.generation == epoch.current, selection.route.slot != route.slot,

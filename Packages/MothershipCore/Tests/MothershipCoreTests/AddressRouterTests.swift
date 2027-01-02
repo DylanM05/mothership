@@ -292,6 +292,7 @@ private actor GatedAlternate: ServiceTransport {
     func send(_ request: ServiceRequest) async throws -> ServiceResponse {
         if request.path == "/identity" {
             probes += 1
+            guard probes == 1 else { throw ServiceError.unreachable }
             started?.resume()
             started = nil
             await withCheckedContinuation { release = $0 }
@@ -316,12 +317,39 @@ extension AddressRouterTests {
         try await withThrowingTaskGroup(of: Void.self) { group in
             for _ in 0..<8 { group.addTask { _ = try await transport.send(.init(path: "/data")) } }
             await second.waitForProbe()
-            group.addTask { #expect(try await subject.resolve().slot == .second) }
+            group.addTask {
+                let slot = try await subject.resolve().slot
+                #expect(slot == .second)
+            }
             await second.open()
             try await group.waitForAll()
         }
         #expect(await second.probes == 1)
         #expect(await subject.inUse == .second)
         #expect(try await subject.resolve().slot == .second)
+    }
+}
+
+extension AddressRouterTests {
+    @Test func delayedFailureDoesNotDisplaceNewerSelection() async throws {
+        let local = GatedDataFailure(), second = RouterStub()
+        let home = ServiceAddress(url: URL(string: "https://home")!)
+        let connection = ServiceConnection(kind: .sonarr, name: "Test", local: home,
+                                           second: .init(url: URL(string: "https://away")!))
+        let subject = AddressRouter(connection: connection,
+                                    probe: IdentityProbe(path: "/identity") { $0.data == Data("ok".utf8) }) {
+            if $0 == home { return local }
+            return second
+        }
+        let old = try await subject.resolve()
+        let task = Task { try await RoutedTransport(router: subject).send(.init(path: "/data")) }
+        await local.waitForData()
+        await subject.drop(old)
+        let newer = try await subject.resolve()
+        #expect(newer.slot == .local)
+        await local.fail()
+        await #expect(throws: ServiceError.unreachable) { try await task.value }
+        #expect(await subject.inUse == .local)
+        #expect(await second.requests.isEmpty)
     }
 }
