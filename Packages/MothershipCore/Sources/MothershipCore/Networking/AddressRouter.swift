@@ -253,6 +253,13 @@ public actor AddressRouter {
             try SecretPolicy.check(candidate.address, sendsSecrets: true, tailscaleConnected: tailscaleConnected)
             try transport.permit.check()
             return nil
+        } catch let error as HTTPProbeError {
+            switch error {
+            case .status, .unexpectedResponse, .bodyTooLarge:
+                return AddressRouterError.identityMismatch
+            case .invalidRequest:
+                return ServiceError.transportFailure(error)
+            }
         } catch {
             return ServiceError.transportFailure(error)
         }
