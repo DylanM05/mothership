@@ -26,7 +26,19 @@ public struct KeyFormat: Sendable {
     }
 
     /// Extracts candidate keys from OCR lines.
-    /// Input size, line length, word count, and wrapped-line depth are bounded.
+    ///
+    /// Returned values are candidates for manual confirmation only; whitespace between
+    /// adjacent fragments can make a match ambiguous.
+    ///
+    /// Extraction rules:
+    /// - Only exact supported prefixes (`token=`, `Token=`, `apikey=token=`) strip a label
+    ///   and emit a nonmatching `labelBarrier` before a non-empty value, even after a separator.
+    ///   Empty label suffixes remain nonmatching words.
+    /// - Attached `#` inserts a separator and suppresses text through the next whitespace
+    ///   (so patterns such as `Issue #3:token=...` are intentionally ignored).
+    /// - Up to 16 retained words are kept per line after hash suppression; separators and label
+    ///   barriers do not count toward this cap, and lines exceeding it are dropped.
+    /// - Input size, line length, word count, and wrapped-line depth are bounded.
     public func keys(in lines: [String]) -> Set<String> {
         let words = lines.prefix(Self.maxLines).map(Self.words)
         var found = Set<String>()
@@ -44,16 +56,22 @@ public struct KeyFormat: Sendable {
             }
         }
 
-        // A narrow box wraps a long key, so its remainder stands alone on the lines below.
+        // A narrow box wraps a long key across lines. Accept a single-word continuation or one ending
+        // at a separator; allow further words after that separator only when the start word carried
+        // an explicit supported token prefix.
         for start in words.indices {
-            guard case let .word(initial)? = words[start].last else { continue }
+            let line = words[start]
+            guard case let .word(initial)? = line.last else { continue }
+            let hasTokenPrefix = line.dropLast().last == .labelBarrier
             var joined = initial
             for next in words[(start + 1)...].prefix(Self.maxWrappedContinuations) {
                 guard case let .word(segment)? = next.first else { break }
                 let endsWithBoundary: Bool
                 if next.count == 1 {
                     endsWithBoundary = false
-                } else if next.count >= 2, next[1] == .separator {
+                } else if next.count == 2, next[1] == .separator {
+                    endsWithBoundary = true
+                } else if next.count > 2, next[1] == .separator, hasTokenPrefix {
                     endsWithBoundary = true
                 } else {
                     break
@@ -145,7 +163,7 @@ public struct KeyFormat: Sendable {
         }
 
         func appendLabelBarrier() {
-            if result.last != .separator && result.last != .labelBarrier {
+            if result.last != .labelBarrier {
                 result.append(.labelBarrier)
             }
         }

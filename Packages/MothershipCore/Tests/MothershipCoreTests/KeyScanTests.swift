@@ -76,8 +76,15 @@ import Testing
         #expect(format.keys(in: [firstHalf, "\(secondHalf) token=other"]).isEmpty)
         #expect(format.keys(in: [firstHalf, "\(secondHalf) = Copy"]).isEmpty)
         #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf)&other=1"]) == [sample])
+        #expect(format.keys(in: ["https://server.local/api?token=\(firstHalf)", "\(secondHalf)&other=1"]) == [sample])
         #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf) &other=1"]) == [sample])
         #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf) & other=1"]) == [sample])
+        // Continuations with extra words after punctuation require an explicit supported token prefix.
+        #expect(format.keys(in: ["Reference: \(firstHalf)", "\(secondHalf): Ready"]).isEmpty)
+        #expect(format.keys(in: [firstHalf, "\(secondHalf): Ready"]).isEmpty)
+        // Raw wraps ending in punctuation with no extra words remain valid.
+        #expect(format.keys(in: [firstHalf, "\(secondHalf):"]) == [sample])
+        #expect(format.keys(in: ["Reference: \(firstHalf)", "\(secondHalf):"]) == [sample])
         #expect(format.keys(in: ["token=\(part1)", "\(part2)&other=1", secondHalf]).isEmpty)
         #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf) Copy&other=1"]).isEmpty)
         #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf) Copy"]).isEmpty)
@@ -118,6 +125,7 @@ import Testing
         #expect(format.keys(in: ["token=other # API Key: \(sample)"]) == [sample])
         #expect(format.keys(in: ["Issue #3 token=\(sample)"]) == [sample])
         #expect(format.keys(in: ["Issue#3 token=\(sample)"]) == [sample])
+        #expect(format.keys(in: ["Issue #3:token=\(sample)"]).isEmpty)
         #expect(format.keys(in: ["\(firstHalf) # \(secondHalf)"]).isEmpty)
         #expect(format.keys(in: ["\(sample)#fragment \(alt)"]) == [sample, alt])
         #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf)#fragment \(alt)"]) == [sample, alt])
@@ -183,6 +191,11 @@ import Testing
         // Key placed beyond the 16-word-per-line cap is ignored.
         let wideLine = (Array(repeating: "w", count: 16) + [sample]).joined(separator: " ")
         #expect(format.keys(in: [wideLine]).isEmpty)
+        // Suppressed hash IDs do not count toward the 16 retained words per line.
+        let sixteenRetainedAfterHash = (["Issue", "#123"] + Array(repeating: "w", count: 14) + [sample]).joined(separator: " ")
+        #expect(format.keys(in: [sixteenRetainedAfterHash]) == [sample])
+        let seventeenRetainedAfterHash = (["Issue", "#123"] + Array(repeating: "w", count: 15) + [sample]).joined(separator: " ")
+        #expect(format.keys(in: [seventeenRetainedAfterHash]).isEmpty)
         // Line exceeding the 16-word cap must not truncate trailing words and bridge into the next line.
         let firstHalf = String(sample.prefix(16))
         let secondHalf = String(sample.dropFirst(16))
