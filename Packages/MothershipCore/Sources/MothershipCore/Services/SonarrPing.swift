@@ -40,8 +40,10 @@ public enum SonarrPing {
         do {
             response = try await transport.send(request)
         } catch {
+            if Task.isCancelled { throw .transport(.cancelled) }
             throw .transport(ServiceError.transportFailure(error))
         }
+        if Task.isCancelled { throw .transport(.cancelled) }
         guard matches(response) else {
             throw .unexpectedResponse
         }

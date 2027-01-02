@@ -109,30 +109,63 @@ private final class RecordingTransport: ServiceTransport, @unchecked Sendable {
             do {
                 try await SonarrPing.check(using: transport)
                 return nil
-            } catch let error as SonarrPing.Failure {
-                return error
             } catch {
-                Issue.record("Unexpected error type: \(type(of: error))")
-                return nil
+                return error
             }
         }
-        let failure: SonarrPing.Failure? = await task.value
+        let failure = await task.value
         #expect(failure == .transport(.cancelled))
         #expect(transport.requests.isEmpty)
     }
 
+    @Test func checkPrefersCancellationWhenTransportReturnsAfterCancel() async {
+        let transport = RecordingTransport { _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return ServiceResponse(status: 200, data: Data(#"{"status":"OK"}"#.utf8))
+        }
+        let task = Task { () async -> SonarrPing.Failure? in
+            do {
+                try await SonarrPing.check(using: transport)
+                return nil
+            } catch {
+                return error
+            }
+        }
+        let failure = await task.value
+        #expect(failure == .transport(.cancelled))
+        #expect(transport.requests == [SonarrPing.request])
+    }
+
+    @Test func checkPrefersCancellationWhenTransportThrowsAfterCancel() async {
+        let transport = RecordingTransport { _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            throw URLError(.cannotConnectToHost)
+        }
+        let task = Task { () async -> SonarrPing.Failure? in
+            do {
+                try await SonarrPing.check(using: transport)
+                return nil
+            } catch {
+                return error
+            }
+        }
+        let failure = await task.value
+        #expect(failure == .transport(.cancelled))
+        #expect(transport.requests == [SonarrPing.request])
+    }
+
     @Test func checkDoesNotLeakSecretErrorText() async {
-        let secret = "super-secret-api-key-12345"
+        let sentinel = "transport-detail-sentinel"
         let failing = RecordingTransport { _ in
-            throw NSError(domain: "TestTransport", code: 1, userInfo: [NSLocalizedDescriptionKey: secret])
+            throw NSError(domain: "TestTransport", code: 1, userInfo: [NSLocalizedDescriptionKey: sentinel])
         }
         do {
             try await SonarrPing.check(using: failing)
             Issue.record("Expected transport failure")
         } catch {
             #expect(error == .transport(.unreachable))
-            #expect(!String(describing: error).contains(secret))
-            #expect(!String(reflecting: error).contains(secret))
+            #expect(!String(describing: error).contains(sentinel))
+            #expect(!String(reflecting: error).contains(sentinel))
         }
     }
 }
