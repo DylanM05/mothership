@@ -3,6 +3,7 @@ import Foundation
 public enum ConnectionStoreError: Error, Equatable, Sendable {
     case corruptStorage
     case invalidAddress
+    case invalidProxyHeaders
 }
 
 /// Connection metadata is kept in defaults; credentials and their destination binding stay in Keychain.
@@ -25,6 +26,7 @@ public final class ConnectionStore: @unchecked Sendable {
         try Self.lock.withLock {
             var list: [ServiceConnection] = try readConnections()
             guard Self.valid(connection) else { throw ConnectionStoreError.invalidAddress }
+            guard credentials?.hasValidProxyHeaders != false else { throw ConnectionStoreError.invalidProxyHeaders }
             if let index = list.firstIndex(where: { $0.id == connection.id }) {
                 list[index] = connection
             } else {

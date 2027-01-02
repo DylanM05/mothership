@@ -5,12 +5,18 @@ import Testing
 private final class FakeKeychain: KeychainStoring, @unchecked Sendable {
     var items: [UUID: ServiceCredentials] = [:]
     var fail = false
+    private(set) var accessCount = 0
     func save(_ credentials: ServiceCredentials, for id: UUID) throws {
+        accessCount += 1
         if fail { throw Failure.failed }
         items[id] = credentials
     }
-    func load(for id: UUID) throws -> ServiceCredentials? { items[id] }
+    func load(for id: UUID) throws -> ServiceCredentials? {
+        accessCount += 1
+        return items[id]
+    }
     func delete(for id: UUID) throws {
+        accessCount += 1
         if fail { throw Failure.failed }
         items.removeValue(forKey: id)
     }
@@ -69,6 +75,79 @@ struct ConnectionStoreTests {
         #expect(throws: ConnectionStoreError.corruptStorage) { try store.machines() }
         #expect(throws: ConnectionStoreError.corruptStorage) { try store.saveMachines([]) }
         #expect(defaults.data(forKey: "machines.v1") == bad)
+    }
+
+    @Test func rejectsInvalidProxyHeadersBeforeAccessingKeychainOrUpdatingMetadata() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keys = FakeKeychain()
+        let store = ConnectionStore(defaults: defaults, keychain: keys)
+        let original = ServiceConnection(kind: .sonarr, name: "Original",
+                                         local: ServiceAddress(url: URL(string: "https://original.example")!))
+        let invalid = ServiceCredentials(secret: .apiKey("sample-service"),
+                                         customHeaders: ["Authorization": "Bearer sample-service"])
+        #expect(throws: ConnectionStoreError.invalidProxyHeaders) { try store.save(original, credentials: invalid) }
+        #expect(keys.accessCount == 0)
+        #expect(keys.items.isEmpty)
+        #expect(defaults.object(forKey: "connections.v1") == nil)
+
+        let valid = ServiceCredentials(secret: .apiKey("sample-service"),
+                                       customHeaders: ["Authorization": "Bearer sample-proxy"])
+        try store.save(original, credentials: valid)
+        #expect(try store.credentials(for: original.id) == valid)
+        let stored = try #require(keys.items[original.id])
+        #expect(stored.approved == ApprovedDestinations(original))
+        let accessCount = keys.accessCount
+        let metadata = try #require(defaults.data(forKey: "connections.v1"))
+        var edited = original
+        edited.local = ServiceAddress(url: URL(string: "https://edited.example")!)
+        #expect(throws: ConnectionStoreError.invalidProxyHeaders) { try store.save(edited, credentials: invalid) }
+        #expect(keys.accessCount == accessCount)
+        #expect(keys.items[original.id] == stored)
+        #expect(defaults.data(forKey: "connections.v1") == metadata)
+        #expect(try store.all() == [original])
+    }
+
+    @Test func legacyProxyHeadersRemainReadableAndPermitMetadataOnlyEdits() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keys = FakeKeychain()
+        let store = ConnectionStore(defaults: defaults, keychain: keys)
+        let original = ServiceConnection(kind: .sonarr, name: "Original",
+                                         local: ServiceAddress(url: URL(string: "https://original.example")!))
+        let legacy = ServiceCredentials(secret: .apiKey("sample-service"), customHeaders: ["Host": "legacy.example"])
+        var bound = legacy
+        bound.approved = ApprovedDestinations(original)
+        try store.save(original, credentials: nil)
+        try keys.save(bound, for: original.id)
+
+        #expect(try store.credentials(for: original.id) == legacy)
+        let accessCount = keys.accessCount
+        var edited = original
+        edited.local = ServiceAddress(url: URL(string: "https://edited.example")!)
+        try store.save(edited, credentials: nil)
+        #expect(keys.accessCount == accessCount)
+        #expect(try store.all() == [edited])
+        #expect(try store.boundCredentials(for: original.id) == bound)
+    }
+
+    @Test func metadataErrorsTakePrecedenceOverInvalidProxyHeaders() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keys = FakeKeychain()
+        let store = ConnectionStore(defaults: defaults, keychain: keys)
+        let connection = ServiceConnection(kind: .sonarr, name: "Example",
+                                           local: ServiceAddress(url: URL(string: "ftp://invalid.example")!))
+        let credentials = ServiceCredentials(secret: .apiKey("sample-service"), customHeaders: ["Host": "proxy.example"])
+        #expect(throws: ConnectionStoreError.invalidAddress) { try store.save(connection, credentials: credentials) }
+        let corrupt = Data("broken".utf8)
+        defaults.set(corrupt, forKey: "connections.v1")
+        #expect(throws: ConnectionStoreError.corruptStorage) { try store.save(connection, credentials: credentials) }
+        #expect(defaults.data(forKey: "connections.v1") == corrupt)
+        #expect(keys.accessCount == 0)
     }
 
     @Test func servicePathsRoundTripAndLegacyListRemainsEditable() throws {
