@@ -23,12 +23,15 @@ public struct SonarrStatusClient: Sendable {
     }
 
     public func status() async throws -> SonarrSystemStatus {
+        if Task.isCancelled { throw ServiceError.cancelled }
         let response: ServiceResponse
         do {
             response = try await transport.send(ServiceRequest(path: "/api/v3/system/status"))
         } catch {
+            if Task.isCancelled { throw ServiceError.cancelled }
             throw ServiceError.transportFailure(error)
         }
+        if Task.isCancelled { throw ServiceError.cancelled }
         guard (200...299).contains(response.status) else { throw SonarrStatusError.httpStatus(response.status) }
         let status: SonarrSystemStatus
         do {
@@ -37,8 +40,17 @@ public struct SonarrStatusClient: Sendable {
             throw SonarrStatusError.badResponse
         }
         guard status.appName.lowercased() == "sonarr" else { throw SonarrStatusError.wrongService }
-        let major = status.version.split(separator: ".").first.flatMap { Int($0) } ?? 0
-        guard major >= 4 else { throw SonarrStatusError.unsupportedVersion }
+        guard Self.supportsVersion(status.version) else { throw SonarrStatusError.unsupportedVersion }
         return status
+    }
+
+    private static func supportsVersion(_ version: String) -> Bool {
+        guard let first = version.split(separator: ".", omittingEmptySubsequences: false).first,
+              !first.isEmpty,
+              first.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }),
+              let major = Int(first) else {
+            return false
+        }
+        return major >= 4
     }
 }
