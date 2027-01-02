@@ -115,6 +115,51 @@ struct ConnectionStoreTests {
         #expect(try store.all() == [connection])
     }
 
+    @Test func decodableInvalidConnectionsPreserveStoredBytes() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keys = FakeKeychain()
+        let store = ConnectionStore(defaults: defaults, keychain: keys)
+        let good = ServiceConnection(kind: .sonarr, name: "Good")
+        var invalidLink = good
+        invalidLink.link = MachineLink(machineID: UUID(), port: 0)
+        var tokenQuery = good
+        tokenQuery.local = ServiceAddress(url: URL(string: "https://example.com/?token=secret")!)
+        let credentials = ServiceCredentials(secret: .apiKey("existing"))
+        try keys.save(credentials, for: good.id)
+
+        for list in [[invalidLink], [tokenQuery], [good, good]] {
+            let bytes = try JSONEncoder().encode(list)
+            defaults.set(bytes, forKey: "connections.v1")
+            #expect(throws: ConnectionStoreError.corruptStorage) { try store.all() }
+            #expect(throws: ConnectionStoreError.corruptStorage) { try store.save(good, credentials: credentials) }
+            #expect(throws: ConnectionStoreError.corruptStorage) { try store.delete(good.id) }
+            #expect(throws: ConnectionStoreError.corruptStorage) { try store.reorder([good.id]) }
+            #expect(defaults.data(forKey: "connections.v1") == bytes)
+            #expect(try keys.load(for: good.id) == credentials)
+        }
+    }
+
+    @Test func decodableInvalidMachinesAndDuplicateIDsPreserveStoredBytes() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ConnectionStore(defaults: defaults, keychain: FakeKeychain())
+        let good = Machine(name: "host", local: "example.com", second: nil)
+        let invalid = Machine(name: "bad", local: "example.com?token=secret", second: nil)
+        for list in [[invalid], [good, good]] {
+            let bytes = try JSONEncoder().encode(list)
+            defaults.set(bytes, forKey: "machines.v1")
+            #expect(throws: ConnectionStoreError.corruptStorage) { try store.machines() }
+            #expect(throws: ConnectionStoreError.corruptStorage) { try store.saveMachines([good]) }
+            #expect(defaults.data(forKey: "machines.v1") == bytes)
+        }
+        defaults.removeObject(forKey: "machines.v1")
+        #expect(throws: ConnectionStoreError.invalidAddress) { try store.saveMachines([good, good]) }
+        #expect(defaults.object(forKey: "machines.v1") == nil)
+    }
+
     @Test func concurrentStoresPreserveUpdates() throws {
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!

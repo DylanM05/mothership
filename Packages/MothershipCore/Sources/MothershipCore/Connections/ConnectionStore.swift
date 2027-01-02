@@ -18,12 +18,12 @@ public final class ConnectionStore: @unchecked Sendable {
         self.keychain = keychain
     }
 
-    public func all() throws -> [ServiceConnection] { try Self.lock.withLock { try read(Self.key) } }
+    public func all() throws -> [ServiceConnection] { try Self.lock.withLock { try readConnections() } }
 
     /// Passing nil credentials preserves the existing secret and its approved destinations.
     public func save(_ connection: ServiceConnection, credentials: ServiceCredentials?) throws {
         try Self.lock.withLock {
-            var list: [ServiceConnection] = try read(Self.key)
+            var list: [ServiceConnection] = try readConnections()
             guard Self.valid(connection) else { throw ConnectionStoreError.invalidAddress }
             if let index = list.firstIndex(where: { $0.id == connection.id }) {
                 list[index] = connection
@@ -49,7 +49,7 @@ public final class ConnectionStore: @unchecked Sendable {
 
     public func delete(_ id: UUID) throws {
         try Self.lock.withLock {
-            let list: [ServiceConnection] = try read(Self.key)
+            let list: [ServiceConnection] = try readConnections()
             let data = try JSONEncoder().encode(list.filter { $0.id != id })
             try keychain.delete(for: id)
             defaults.set(data, forKey: Self.key)
@@ -58,26 +58,47 @@ public final class ConnectionStore: @unchecked Sendable {
 
     public func reorder(_ ids: [UUID]) throws {
         try Self.lock.withLock {
-            let list: [ServiceConnection] = try read(Self.key)
+            let list: [ServiceConnection] = try readConnections()
+            let byID = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
             var seen = Set<UUID>()
             let moved = ids.compactMap { id -> ServiceConnection? in
                 guard seen.insert(id).inserted else { return nil }
-                return list.first { $0.id == id }
+                return byID[id]
             }
             try write(moved + list.filter { !seen.contains($0.id) }, key: Self.key)
         }
     }
 
-    public func machines() throws -> [Machine] { try Self.lock.withLock { try read(Self.machinesKey) } }
+    public func machines() throws -> [Machine] { try Self.lock.withLock { try readMachines() } }
 
     public func saveMachines(_ machines: [Machine]) throws {
         try Self.lock.withLock {
-            let _: [Machine] = try read(Self.machinesKey)
-            guard machines.allSatisfy({ Self.validHost($0.local) && Self.validHost($0.second) }) else {
+            let _: [Machine] = try readMachines()
+            guard Self.validMachines(machines) else {
                 throw ConnectionStoreError.invalidAddress
             }
             try write(machines, key: Self.machinesKey)
         }
+    }
+
+    private func readConnections() throws -> [ServiceConnection] {
+        let list: [ServiceConnection] = try read(Self.key)
+        guard Self.uniqueIDs(list.map(\.id)), list.allSatisfy(Self.valid) else {
+            throw ConnectionStoreError.corruptStorage
+        }
+        return list
+    }
+
+    private func readMachines() throws -> [Machine] {
+        let list: [Machine] = try read(Self.machinesKey)
+        guard Self.validMachines(list) else { throw ConnectionStoreError.corruptStorage }
+        return list
+    }
+
+    private static func uniqueIDs(_ ids: [UUID]) -> Bool { Set(ids).count == ids.count }
+
+    private static func validMachines(_ machines: [Machine]) -> Bool {
+        uniqueIDs(machines.map(\.id)) && machines.allSatisfy { validHost($0.local) && validHost($0.second) }
     }
 
     private func read<T: Decodable>(_ key: String) throws -> [T] {
