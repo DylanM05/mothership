@@ -50,6 +50,7 @@ final class HTTPProbeTransport: ServiceTransport {
             throw HTTPProbeError.invalidRequest
         }
         guard let parts = try? AddressParser.validatedComponents(address.url.absoluteString),
+              parts.percentEncodedUser == nil, parts.percentEncodedPassword == nil,
               parts.percentEncodedQuery == nil, parts.percentEncodedFragment == nil,
               let prepared = request.urlRequest(for: address) else { throw HTTPProbeError.invalidRequest }
         let permit = RoutePermit.active

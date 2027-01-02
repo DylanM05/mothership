@@ -192,6 +192,8 @@ private final class RecordingTransport: ServiceTransport, @unchecked Sendable {
         "https://example.invalid:0",
         "https://example.invalid:65536",
         "https://user:password@example.invalid/sonarr",
+        "https://%FF:%FF@example.invalid/",
+        "https://%FF@example.invalid/",
         "https://example.invalid/sonarr?query=value",
         "https://example.invalid/sonarr#section",
         "https://example.invalid/sonarr?%FF",
