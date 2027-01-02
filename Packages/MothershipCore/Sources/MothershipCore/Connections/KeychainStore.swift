@@ -49,7 +49,8 @@ public struct KeychainStore: KeychainStoring {
         if status == errSecSuccess { return }
         guard status == errSecItemNotFound else { throw KeychainStoreError.keychain(status) }
         let added = add(query.merging(changes) { _, new in new })
-        guard added == errSecSuccess else { throw KeychainStoreError.keychain(added) }
+        let finalStatus = added == errSecDuplicateItem ? update(query, changes) : added
+        guard finalStatus == errSecSuccess else { throw KeychainStoreError.keychain(finalStatus) }
     }
 
     public func load(for id: UUID) throws -> ServiceCredentials? {
@@ -70,8 +71,12 @@ public struct KeychainStore: KeychainStoring {
     }
 
     private func baseQuery(_ id: UUID) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: service,
-         kSecAttrAccount as String: id.uuidString]
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: service,
+                                    kSecAttrAccount as String: id.uuidString]
+        #if os(macOS)
+        query[kSecUseDataProtectionKeychain as String] = true
+        #endif
+        return query
     }
 }
