@@ -40,37 +40,68 @@ struct TrustPolicyTests {
         let source = try #require(URL(string: "https://nas/a"))
         var request = URLRequest(url: try #require(URL(string: "https://NAS:443/b")))
         request.setValue("example", forHTTPHeaderField: "X-Example")
+        let original = ServiceRequest(path: "/a")
         var checks = 0
-        let result = try TrustPolicy.validateRedirect(request, from: source) { checks += 1 }
+        let result = try TrustPolicy.validateRedirect(request, from: source, original: original) { checks += 1 }
         #expect(result == request)
         #expect(result.value(forHTTPHeaderField: "X-Example") == "example")
         #expect(checks == 1)
 
         let other = URLRequest(url: try #require(URL(string: "https://another.example.invalid/")))
         #expect(throws: ServiceError.redirectBlocked) {
-            try TrustPolicy.validateRedirect(other, from: source) { checks += 1 }
+            try TrustPolicy.validateRedirect(other, from: source, original: original) { checks += 1 }
         }
         #expect(throws: ServiceError.redirectBlocked) {
-            try TrustPolicy.validateRedirect(request, from: nil) { checks += 1 }
+            try TrustPolicy.validateRedirect(request, from: nil, original: original) { checks += 1 }
         }
         request.url = nil
         #expect(throws: ServiceError.redirectBlocked) {
-            try TrustPolicy.validateRedirect(request, from: source) { checks += 1 }
+            try TrustPolicy.validateRedirect(request, from: source, original: original) { checks += 1 }
         }
         #expect(checks == 1)
+    }
+
+    @Test func redirectReplayRequiresSafeOriginalAndSameMethod() throws {
+        let url = try #require(URL(string: "https://nas/a"))
+        let cases: [(ServiceRequest, String, Bool)] = [
+            (.init(path: "/a"), "GET", true),
+            (.init(method: "POST", path: "/a", isReadOnlyRPC: true), "POST", true),
+            (.init(path: "/a", isAction: true), "GET", false),
+            (.init(method: "POST", path: "/a", isAction: true), "POST", false),
+            (.init(method: "POST", path: "/a"), "POST", false),
+            (.init(method: "POST", path: "/a"), "GET", false),
+            (.init(method: "POST", path: "/a", isReadOnlyRPC: true, isAction: true), "GET", false),
+            (.init(method: "POST", path: "/a", isReadOnlyRPC: true), "GET", false),
+            (.init(path: "/a"), "POST", false)
+        ]
+        for (original, method, allowed) in cases {
+            var request = URLRequest(url: url)
+            request.httpMethod = method
+            var checks = 0
+            if allowed {
+                #expect(try TrustPolicy.validateRedirect(request, from: url, original: original) { checks += 1 } == request)
+                #expect(checks == 1)
+            } else {
+                #expect(throws: ServiceError.redirectBlocked) {
+                    try TrustPolicy.validateRedirect(request, from: url, original: original) { checks += 1 }
+                }
+                #expect(checks == 0)
+            }
+        }
     }
 
     @Test func redirectRecheckErrors() throws {
         let url = try #require(URL(string: "https://nas/a"))
         let request = URLRequest(url: url)
+        let original = ServiceRequest(path: "/a")
         #expect(throws: ServiceError.tailscaleOff) {
-            try TrustPolicy.validateRedirect(request, from: url) { throw ServiceError.tailscaleOff }
+            try TrustPolicy.validateRedirect(request, from: url, original: original) { throw ServiceError.tailscaleOff }
         }
         #expect(throws: ServiceError.cancelled) {
-            try TrustPolicy.validateRedirect(request, from: url) { throw CancellationError() }
+            try TrustPolicy.validateRedirect(request, from: url, original: original) { throw CancellationError() }
         }
         #expect(throws: ServiceError.cancelled) {
-            try TrustPolicy.validateRedirect(request, from: url) { throw URLError(.timedOut) }
+            try TrustPolicy.validateRedirect(request, from: url, original: original) { throw URLError(.timedOut) }
         }
     }
 }
