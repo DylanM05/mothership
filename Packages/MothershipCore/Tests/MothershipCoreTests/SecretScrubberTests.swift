@@ -30,4 +30,12 @@ struct SecretScrubberTests {
         let input = String(repeating: "a", count: 100_000) + ":/ missing delimiter"
         #expect(SecretScrubber.scrub(input) == input)
     }
+
+    @Test func decodesOnlyQueryNamesOnce() {
+        let message = "🔗 ?next=a%26token%3Dpublic&t%6Fken=private&label=rock%26roll"
+        #expect(SecretScrubber.scrub(message) == "🔗 ?next=a%26token%3Dpublic&t%6Fken=•••&label=rock%26roll")
+        #expect(SecretScrubber.scrub("?api%5Fkey=x&%74oken=y ?TOKEN=z") == "?api%5Fkey=•••&%74oken=••• ?TOKEN=•••")
+        #expect(SecretScrubber.scrub("?bad%ZZ=x&%2574oken=y&key=") == "?bad%ZZ=x&%2574oken=y&key=")
+        #expect(SecretScrubber.scrub("?next=https://host/?token=x&k=y") == "?next=https://host/?token=•••&k=y")
+    }
 }
