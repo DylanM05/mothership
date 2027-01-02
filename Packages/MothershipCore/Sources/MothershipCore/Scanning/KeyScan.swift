@@ -107,6 +107,7 @@ public struct KeyFormat: Sendable {
     }
 
     private static let separators: Set<Character> = [":", "\"", "'", "<", ">", "&", "?", ",", ";"]
+    private static let tokenPrefixes = ["apikey=token=", "token=", "Token="]
 
     private static let hexFixes: [Unicode.Scalar: Unicode.Scalar] = [
         "O": "0", "o": "0", "Q": "0",
@@ -115,6 +116,13 @@ public struct KeyFormat: Sendable {
         "Z": "2", "z": "2",
         "g": "9", "q": "9"
     ]
+
+    private static func tokenSuffix(_ token: String) -> Substring? {
+        for prefix in tokenPrefixes where token.hasPrefix(prefix) {
+            return token.dropFirst(prefix.count)
+        }
+        return nil
+    }
 
     private static func words(_ line: String) -> [Token] {
         let bounded = line.unicodeScalars.prefix(maxLineScalars + 1)
@@ -128,7 +136,6 @@ public struct KeyFormat: Sendable {
         var result: [Token] = []
         var wordCount = 0
         var token = ""
-        var terminatesOnHash = false
         var suppressHashText = false
 
         func appendSeparator() {
@@ -147,20 +154,16 @@ public struct KeyFormat: Sendable {
             guard !token.isEmpty else { return true }
             wordCount += 1
             guard wordCount <= maxWordsPerLine else { return false }
-            if token.contains("oken=") {
-                terminatesOnHash = true
-                if let last = token.split(separator: "=", omittingEmptySubsequences: false).last, !last.isEmpty {
+            if let value = tokenSuffix(token) {
+                if !value.isEmpty {
                     // Preserve a nonmatching barrier before the labeled value so it cannot join a preceding fragment.
                     appendLabelBarrier()
-                    result.append(.word(String(last)))
+                    result.append(.word(String(value)))
                 } else {
                     // Keep empty label suffixes as nonmatching words so surrounding fragments cannot join.
                     result.append(.word(token))
                 }
             } else {
-                if token.hasPrefix("//") {
-                    terminatesOnHash = true
-                }
                 result.append(.word(token))
             }
             token.removeAll(keepingCapacity: true)
@@ -177,10 +180,6 @@ public struct KeyFormat: Sendable {
             if char == "#" {
                 guard flushToken() else { return [] }
                 appendSeparator()
-                if terminatesOnHash {
-                    // Treat fragment identifiers in URL/token context as hard line terminators.
-                    break
-                }
                 suppressHashText = true
             } else if separators.contains(char) {
                 guard flushToken() else { return [] }

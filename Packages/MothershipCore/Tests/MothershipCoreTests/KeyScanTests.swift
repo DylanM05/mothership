@@ -24,11 +24,14 @@ import Testing
         #expect(format.keys(in: ["0a1b2c3d 4e5f6071 8293a4b5c6d7e8f9"]) == [sample])
         #expect(format.keys(in: ["https://server.local/api?apikey=token=\(sample)"]) == [sample])
         #expect(format.keys(in: ["token=\(sample)"]) == [sample])
+        #expect(format.keys(in: ["Token=\(sample)"]) == [sample])
         #expect(format.keys(in: ["token="]).isEmpty)
+        #expect(format.keys(in: ["Token="]).isEmpty)
         let firstHalf = String(sample.prefix(16))
         let secondHalf = String(sample.dropFirst(16))
         // Empty or nonempty token= acts as a nonmatching boundary instead of bridging unrelated fragments.
         #expect(format.keys(in: ["\(firstHalf) token= \(secondHalf)"]).isEmpty)
+        #expect(format.keys(in: ["\(firstHalf) Token= \(secondHalf)"]).isEmpty)
         #expect(format.keys(in: ["\(firstHalf) token=", secondHalf]).isEmpty)
         #expect(format.keys(in: [firstHalf + " token=" + secondHalf]).isEmpty)
         #expect(format.keys(in: [firstHalf, "token=" + secondHalf]).isEmpty)
@@ -36,10 +39,22 @@ import Testing
         #expect(format.keys(in: ["token= \(sample)"]) == [sample])
         #expect(format.keys(in: ["token=", firstHalf, secondHalf]) == [sample])
         #expect(format.keys(in: ["token=\(firstHalf)", secondHalf]) == [sample])
-        // Hard URL field boundaries must not join fragments on one line or across wrapped lines.
-        let hardBoundaries = ["&", "?", "#", ";", ":", ",", "\"", "'", "<", ">"]
+        // Only exact token=, Token=, and legacy apikey=token= prefixes strip a label.
+        #expect(format.keys(in: ["token=other=\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["apikey=token=other=\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["/api/token=\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["notoken=\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["broken=\(sample)"]).isEmpty)
+    }
+
+    @Test func respectsHardBoundariesAndURLPathIDs() throws {
+        let format = try #require(KeyFormat(.sonarr))
+        let firstHalf = String(sample.prefix(16))
+        let secondHalf = String(sample.dropFirst(16))
         let part1 = String(sample.prefix(8))
         let part2 = String(sample.dropFirst(8).prefix(8))
+        // Hard URL field boundaries must not join fragments on one line or across wrapped lines.
+        let hardBoundaries = ["&", "?", "#", ";", ":", ",", "\"", "'", "<", ">"]
         for boundary in hardBoundaries {
             #expect(format.keys(in: ["token=\(firstHalf)\(boundary)\(secondHalf)"]).isEmpty, "\(boundary)")
             #expect(format.keys(in: ["\(firstHalf)\(boundary)", secondHalf]).isEmpty, "\(boundary)")
@@ -57,27 +72,6 @@ import Testing
         #expect(format.keys(in: ["https://server.local/api/\(firstHalf)/", secondHalf]).isEmpty)
         #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf)/"]).isEmpty)
         #expect(format.keys(in: ["https://server.local/api/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p?token=\(sample)"]) == [sample])
-        // Fragments after '#' are ignored in URL/token context while headings and keys before '#' are preserved.
-        #expect(format.keys(in: ["https://server.local/api?token=other#\(sample)"]).isEmpty)
-        #expect(format.keys(in: ["https://server.local/api#\(sample)"]).isEmpty)
-        #expect(format.keys(in: ["https://server.local/api #\(sample)"]).isEmpty)
-        #expect(format.keys(in: ["https://server.local/api?#\(sample)"]).isEmpty)
-        #expect(format.keys(in: ["https://server.local/api?token=other #\(sample)"]).isEmpty)
-        #expect(format.keys(in: ["token=other #\(sample)"]).isEmpty)
-        #expect(format.keys(in: ["https://server.local/api?token=other#\(firstHalf)", secondHalf]).isEmpty)
-        #expect(format.keys(in: ["https://server.local/api?token=\(firstHalf)", "\(secondHalf)#other"]) == [sample])
-        #expect(format.keys(in: ["https://host/api", "#\(sample)"]).isEmpty)
-        #expect(format.keys(in: ["token=other", "#\(firstHalf)", secondHalf]).isEmpty)
-        #expect(format.keys(in: ["#\(sample)"]).isEmpty)
-        #expect(format.keys(in: ["Note #\(sample)"]).isEmpty)
-        #expect(format.keys(in: ["#\(firstHalf)", secondHalf]).isEmpty)
-        #expect(format.keys(in: ["Note #\(firstHalf)", secondHalf]).isEmpty)
-        #expect(format.keys(in: ["# API Key: \(sample)"]) == [sample])
-        #expect(format.keys(in: ["Help & Support # API Key: \(sample)"]) == [sample])
-        #expect(format.keys(in: ["Help? # API Key: \(sample)"]) == [sample])
-        #expect(format.keys(in: ["Issue #3 token=\(sample)"]) == [sample])
-        #expect(format.keys(in: ["Issue#3 token=\(sample)"]) == [sample])
-        #expect(format.keys(in: ["\(firstHalf) # \(secondHalf)"]).isEmpty)
         // Only physical punctuation ends a wrapped continuation; label barriers and literal '=' do not.
         #expect(format.keys(in: [firstHalf, "\(secondHalf) token=other"]).isEmpty)
         #expect(format.keys(in: [firstHalf, "\(secondHalf) = Copy"]).isEmpty)
@@ -95,6 +89,38 @@ import Testing
         // Separators alone do not count against the word-per-line limit.
         let separatedWithKey = "a: b: c: d: e: f: g: h: i: j: k: l: m: n: o: \(sample)"
         #expect(format.keys(in: [separatedWithKey]) == [sample])
+    }
+
+    @Test func ignoresAttachedHashTextAndPreservesSpacedHeadings() throws {
+        let format = try #require(KeyFormat(.sonarr))
+        let alt = "1b2c3d4e5f60718293a4b5c6d7e8f90a"
+        let firstHalf = String(sample.prefix(16))
+        let secondHalf = String(sample.dropFirst(16))
+        // Attached '#' text through the next whitespace is ignored uniformly while keeping a separator.
+        #expect(format.keys(in: ["https://server.local/api?token=other#\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api#\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api #\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api?#\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api?token=other #\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["token=other #\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api?token=other#\(firstHalf)", secondHalf]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api?token=\(firstHalf)", "\(secondHalf)#other"]) == [sample])
+        #expect(format.keys(in: ["https://host/api", "#\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["token=other", "#\(firstHalf)", secondHalf]).isEmpty)
+        #expect(format.keys(in: ["#\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["Note #\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["#\(firstHalf)", secondHalf]).isEmpty)
+        #expect(format.keys(in: ["Note #\(firstHalf)", secondHalf]).isEmpty)
+        #expect(format.keys(in: ["# API Key: \(sample)"]) == [sample])
+        #expect(format.keys(in: ["Help & Support # API Key: \(sample)"]) == [sample])
+        #expect(format.keys(in: ["Help? # API Key: \(sample)"]) == [sample])
+        #expect(format.keys(in: ["https://server.local/api?token=other # API Key: \(sample)"]) == [sample])
+        #expect(format.keys(in: ["token=other # API Key: \(sample)"]) == [sample])
+        #expect(format.keys(in: ["Issue #3 token=\(sample)"]) == [sample])
+        #expect(format.keys(in: ["Issue#3 token=\(sample)"]) == [sample])
+        #expect(format.keys(in: ["\(firstHalf) # \(secondHalf)"]).isEmpty)
+        #expect(format.keys(in: ["\(sample)#fragment \(alt)"]) == [sample, alt])
+        #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf)#fragment \(alt)"]) == [sample, alt])
     }
 
     @Test func appliesOCRCorrectionsWithinLimit() throws {
