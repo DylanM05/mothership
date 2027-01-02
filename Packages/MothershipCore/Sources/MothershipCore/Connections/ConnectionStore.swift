@@ -113,13 +113,6 @@ public final class ConnectionStore: @unchecked Sendable {
         defaults.set(try JSONEncoder().encode(list), forKey: key)
     }
 
-    private static func validURL(_ url: URL) -> Bool {
-        guard let parts = try? AddressParser.validatedComponents(url.absoluteString),
-              parts.scheme?.lowercased() == "http" || parts.scheme?.lowercased() == "https",
-              parts.query == nil, parts.fragment == nil else { return false }
-        return true
-    }
-
     private static func validHost(_ host: String?) -> Bool {
         guard let host, !host.isEmpty else { return true }
         guard let parts = try? AddressParser.validatedComponents("http://" + host),
@@ -128,12 +121,12 @@ public final class ConnectionStore: @unchecked Sendable {
     }
 
     private static func valid(_ connection: ServiceConnection) -> Bool {
-        guard [connection.local, connection.second].compactMap({ $0 }).allSatisfy({ validURL($0.url) }) else { return false }
+        guard [connection.local, connection.second].compactMap({ $0 }).allSatisfy({ AddressParser.isValidBaseURL($0.url) }) else { return false }
         guard let link = connection.link else { return true }
         guard (1...65535).contains(link.port),
               link.path.isEmpty || link.path.hasPrefix("/") else { return false }
         return [link.ownLocal, link.ownSecond].compactMap { $0 }.allSatisfy {
-            $0.isEmpty || (URL(string: $0, encodingInvalidCharacters: false).map(validURL) ?? false)
+            $0.isEmpty || (URL(string: $0, encodingInvalidCharacters: false).map(AddressParser.isValidBaseURL) ?? false)
         }
     }
 }

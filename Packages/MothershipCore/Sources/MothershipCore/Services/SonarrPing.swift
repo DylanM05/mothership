@@ -32,6 +32,12 @@ public enum SonarrPing {
         return payload.status == "OK"
     }
 
+    /// Checks `/ping` on the given service base address using the credential-free HTTP transport.
+    /// A successful result grants no credential or certificate approval.
+    public static func check(address: ServiceAddress) async throws(Failure) {
+        try await check(using: HTTPProbeTransport(address: address))
+    }
+
     /// Sends `request` through `transport` and verifies the response with `matches(_:)`.
     /// Callers must still enforce address and trust policy before sending credentials.
     public static func check(using transport: any ServiceTransport) async throws(Failure) {
