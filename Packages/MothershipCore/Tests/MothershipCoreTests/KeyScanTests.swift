@@ -27,9 +27,11 @@ import Testing
         #expect(format.keys(in: ["token="]).isEmpty)
         let firstHalf = String(sample.prefix(16))
         let secondHalf = String(sample.dropFirst(16))
-        // Empty token= suffix acts as a nonmatching boundary instead of bridging unrelated fragments.
+        // Empty or nonempty token= acts as a nonmatching boundary instead of bridging unrelated fragments.
         #expect(format.keys(in: ["\(firstHalf) token= \(secondHalf)"]).isEmpty)
         #expect(format.keys(in: ["\(firstHalf) token=", secondHalf]).isEmpty)
+        #expect(format.keys(in: [firstHalf + " token=" + secondHalf]).isEmpty)
+        #expect(format.keys(in: [firstHalf, "token=" + secondHalf]).isEmpty)
         // Legitimate labeled and wrapped keys remain extractable.
         #expect(format.keys(in: ["token= \(sample)"]) == [sample])
         #expect(format.keys(in: ["token=", firstHalf, secondHalf]) == [sample])

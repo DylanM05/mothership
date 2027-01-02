@@ -118,6 +118,8 @@ public struct KeyFormat: Sendable {
         for part in parts {
             if part.contains("oken=") {
                 if let last = part.split(separator: "=", omittingEmptySubsequences: false).last, !last.isEmpty {
+                    // Preserve a nonmatching boundary before the labeled value so it cannot join a preceding fragment.
+                    result.append("=")
                     result.append(String(last))
                 } else {
                     // Keep empty label suffixes as nonmatching boundaries so surrounding fragments cannot join.
