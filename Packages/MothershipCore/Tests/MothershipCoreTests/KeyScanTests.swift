@@ -36,6 +36,22 @@ import Testing
         #expect(format.keys(in: ["token= \(sample)"]) == [sample])
         #expect(format.keys(in: ["token=", firstHalf, secondHalf]) == [sample])
         #expect(format.keys(in: ["token=\(firstHalf)", secondHalf]) == [sample])
+        // Hard URL field boundaries must not join fragments on one line or across wrapped lines.
+        let hardBoundaries = ["&", "?", "#", ";", ":", ",", "\"", "'", "<", ">", "/"]
+        for boundary in hardBoundaries {
+            #expect(format.keys(in: ["token=\(firstHalf)\(boundary)\(secondHalf)"]).isEmpty, "\(boundary)")
+            #expect(format.keys(in: ["\(firstHalf)\(boundary)", secondHalf]).isEmpty, "\(boundary)")
+            #expect(format.keys(in: [firstHalf, "\(boundary)\(secondHalf)"]).isEmpty, "\(boundary)")
+            #expect(format.keys(in: [firstHalf, boundary, secondHalf]).isEmpty, "\(boundary)")
+            #expect(format.keys(in: [firstHalf, " \(boundary) ", secondHalf]).isEmpty, "\(boundary)")
+        }
+        #expect(format.keys(in: ["https://server.local/api?token=\(firstHalf)&other=\(secondHalf)"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api?token=\(sample)&other=1"]) == [sample])
+        #expect(format.keys(in: ["https://server.local/api?token=\(sample)#fragment"]) == [sample])
+        #expect(format.keys(in: ["token=\(firstHalf) \(secondHalf)"]) == [sample])
+        // Separators alone do not count against the word-per-line limit.
+        let separatedWithKey = "a: b: c: d: e: f: g: h: i: j: k: l: m: n: o: \(sample)"
+        #expect(format.keys(in: [separatedWithKey]) == [sample])
     }
 
     @Test func appliesOCRCorrectionsWithinLimit() throws {

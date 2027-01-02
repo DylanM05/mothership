@@ -90,7 +90,8 @@ public struct KeyFormat: Sendable {
         "\u{0458}": "j"  // ј -> j
     ]
 
-    private static let separators: Set<Character> = [":", "\"", "'", "<", ">", "&", "?", ",", ";"]
+    private static let separators: Set<Character> = [":", "\"", "'", "<", ">", "&", "?", "#", ",", ";", "/"]
+    private static let boundary = "="
 
     private static let hexFixes: [Unicode.Scalar: Unicode.Scalar] = [
         "O": "0", "o": "0", "Q": "0",
@@ -108,27 +109,48 @@ public struct KeyFormat: Sendable {
         for scalar in bounded {
             normalized.append(lookalikes[scalar] ?? scalar)
         }
-        let parts = String(normalized)
-            .split(whereSeparator: { $0.isWhitespace || separators.contains($0) })
-            .prefix(maxWordsPerLine + 1)
-        guard parts.count <= maxWordsPerLine else { return [] }
 
         var result: [String] = []
-        result.reserveCapacity(parts.count)
-        for part in parts {
-            if part.contains("oken=") {
-                if let last = part.split(separator: "=", omittingEmptySubsequences: false).last, !last.isEmpty {
+        var wordCount = 0
+        var token = ""
+
+        func appendBoundary() {
+            if result.last != boundary {
+                result.append(boundary)
+            }
+        }
+
+        func flushToken() -> Bool {
+            guard !token.isEmpty else { return true }
+            wordCount += 1
+            guard wordCount <= maxWordsPerLine else { return false }
+            if token.contains("oken=") {
+                if let last = token.split(separator: "=", omittingEmptySubsequences: false).last, !last.isEmpty {
                     // Preserve a nonmatching boundary before the labeled value so it cannot join a preceding fragment.
-                    result.append("=")
+                    appendBoundary()
                     result.append(String(last))
                 } else {
                     // Keep empty label suffixes as nonmatching boundaries so surrounding fragments cannot join.
-                    result.append(String(part))
+                    result.append(token)
                 }
             } else {
-                result.append(String(part))
+                result.append(token)
+            }
+            token.removeAll(keepingCapacity: true)
+            return true
+        }
+
+        for char in String(normalized) {
+            if separators.contains(char) {
+                guard flushToken() else { return [] }
+                appendBoundary()
+            } else if char.isWhitespace {
+                guard flushToken() else { return [] }
+            } else {
+                token.append(char)
             }
         }
+        guard flushToken() else { return [] }
         return result
     }
 
