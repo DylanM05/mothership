@@ -1,0 +1,295 @@
+import CoreGraphics
+import CoreVideo
+import Foundation
+import ImageIO
+import Vision
+
+/// Finds a Sonarr API key in text read on the device.
+/// Returned values are candidates for manual confirmation only and are never stored or logged.
+public struct KeyFormat: Sendable {
+    private static let sonarrKeyLength = 32
+    private static let maxCorrections = 6
+    private static let maxLines = 128
+    private static let maxLineScalars = 1024
+    private static let maxWordsPerLine = 16
+    private static let maxWrappedContinuations = 3
+
+    /// Expected character count for this key format.
+    public let length: Int
+
+    /// Returns a format for services supported by on-device key scanning.
+    /// Currently only Sonarr (32 hexadecimal characters) is supported.
+    public init?(_ kind: ServiceKind) {
+        guard kind == .sonarr else { return nil }
+        length = Self.sonarrKeyLength
+    }
+
+    /// Extracts candidate keys from OCR lines.
+    /// Input size, line length, word count, and wrapped-line depth are bounded.
+    public func keys(in lines: [String]) -> Set<String> {
+        let words = lines.prefix(Self.maxLines).map(Self.words)
+        var found = Set<String>()
+
+        for line in words {
+            for start in line.indices {
+                var joined = ""
+                for end in start..<line.endIndex {
+                    let word = line[end]
+                    guard joined.unicodeScalars.count + word.unicodeScalars.count <= length else { break }
+                    joined += word
+                    if let key = match(joined) { found.insert(key) }
+                    if joined.unicodeScalars.count >= length { break }
+                }
+            }
+        }
+
+        // A narrow box wraps a long key, so its remainder stands alone on the lines below.
+        for start in words.indices {
+            guard var joined = words[start].last else { continue }
+            for next in words[(start + 1)...].prefix(Self.maxWrappedContinuations) {
+                guard next.count == 1 else { break }
+                let segment = next[0]
+                guard joined.unicodeScalars.count + segment.unicodeScalars.count <= length else { break }
+                let part = match(joined)
+                joined += segment
+                guard let key = match(joined) else { continue }
+                if let part { found.remove(part) }
+                found.insert(key)
+            }
+        }
+
+        return found
+    }
+
+    /// Many code fonts put a slash through zero. Vision also substitutes visually identical Cyrillic scalars.
+    private static let lookalikes: [Unicode.Scalar: Unicode.Scalar] = [
+        "\u{00D8}": "0", // Ø -> 0
+        "\u{00F8}": "0", // ø -> 0
+        "\u{0410}": "A", // А -> A
+        "\u{0412}": "B", // В -> B
+        "\u{0415}": "E", // Е -> E
+        "\u{041A}": "K", // К -> K
+        "\u{041C}": "M", // М -> M
+        "\u{041D}": "H", // Н -> H
+        "\u{041E}": "O", // О -> O
+        "\u{0420}": "P", // Р -> P
+        "\u{0421}": "C", // С -> C
+        "\u{0422}": "T", // Т -> T
+        "\u{0425}": "X", // Х -> X
+        "\u{0405}": "S", // Ѕ -> S
+        "\u{0406}": "I", // І -> I
+        "\u{0408}": "J", // Ј -> J
+        "\u{0430}": "a", // а -> a
+        "\u{0435}": "e", // е -> e
+        "\u{043E}": "o", // о -> o
+        "\u{0440}": "p", // р -> p
+        "\u{0441}": "c", // с -> c
+        "\u{0443}": "y", // у -> y
+        "\u{0445}": "x", // х -> x
+        "\u{0455}": "s", // ѕ -> s
+        "\u{0456}": "i", // і -> i
+        "\u{0458}": "j"  // ј -> j
+    ]
+
+    private static let separators: Set<Character> = [":", "\"", "'", "<", ">", "&", "?", ",", ";"]
+
+    private static let hexFixes: [Unicode.Scalar: Unicode.Scalar] = [
+        "O": "0", "o": "0", "Q": "0",
+        "I": "1", "l": "1", "i": "1", "|": "1",
+        "S": "5", "s": "5",
+        "Z": "2", "z": "2",
+        "g": "9", "q": "9"
+    ]
+
+    private static func words(_ line: String) -> [String] {
+        let bounded = line.unicodeScalars.prefix(maxLineScalars)
+        var normalized = String.UnicodeScalarView()
+        normalized.reserveCapacity(bounded.count)
+        for scalar in bounded {
+            normalized.append(lookalikes[scalar] ?? scalar)
+        }
+        let parts = String(normalized)
+            .split(whereSeparator: { $0.isWhitespace || separators.contains($0) })
+            .prefix(maxWordsPerLine)
+
+        var result: [String] = []
+        result.reserveCapacity(parts.count)
+        for part in parts {
+            if part.contains("oken=") {
+                if let last = part.split(separator: "=", omittingEmptySubsequences: false).last, !last.isEmpty {
+                    result.append(String(last))
+                }
+            } else {
+                result.append(String(part))
+            }
+        }
+        return result
+    }
+
+    private func match(_ text: String) -> String? {
+        Self.hex(text, expectedLength: length)
+    }
+
+    /// Sonarr keys only use lowercase 0-9 and a-f, so a lookalike outside that range is corrected as a digit.
+    private static func hex(_ text: String, expectedLength: Int) -> String? {
+        let scalars = text.unicodeScalars
+        guard scalars.count == expectedLength else { return nil }
+        // Services show these keys in lowercase, so a lone capital B is an 8.
+        let hasLowercaseHex = scalars.contains { scalar in
+            scalar.value == 0x61 || (0x63...0x66).contains(scalar.value)
+        }
+        var result = String.UnicodeScalarView()
+        result.reserveCapacity(expectedLength)
+        var corrections = 0
+        var hasDigit = false
+
+        for scalar in scalars {
+            guard scalar.isASCII else { return nil }
+            if let fixed = hexFixes[scalar] {
+                corrections += 1
+                guard corrections <= maxCorrections else { return nil }
+                result.append(fixed)
+                hasDigit = true
+                continue
+            }
+            if hasLowercaseHex, scalar == "B" {
+                corrections += 1
+                guard corrections <= maxCorrections else { return nil }
+                result.append("8")
+                hasDigit = true
+                continue
+            }
+            let lower: Unicode.Scalar
+            if (0x41...0x46).contains(scalar.value), let mapped = Unicode.Scalar(scalar.value + 0x20) {
+                lower = mapped
+            } else {
+                lower = scalar
+            }
+            let isDigit = (0x30...0x39).contains(lower.value)
+            let isLowerHex = (0x61...0x66).contains(lower.value)
+            guard isDigit || isLowerHex else { return nil }
+            if isDigit { hasDigit = true }
+            result.append(lower)
+        }
+
+        guard hasDigit else { return nil }
+        return String(result)
+    }
+}
+
+/// Accepts a key candidate only after separate camera frames agree on every character.
+/// Vote state is transient, redacted from reflection, and cleared on completion or `reset()`.
+/// Any returned candidate is for manual user confirmation only.
+public struct KeyVote: Sendable {
+    private static let maxNeeded = 64
+    private static let maxAllowedKeysPerFrame = 64
+
+    /// Number of agreeing frames required before returning a candidate.
+    public let needed: Int
+    private let maxWindow: Int
+    private let maxKeysPerFrame: Int
+    private var recent: [Set<String>] = []
+
+    public init(needed: Int = 4, maxKeysPerFrame: Int = 16) {
+        let clampedNeeded = min(max(1, needed), Self.maxNeeded)
+        self.needed = clampedNeeded
+        self.maxWindow = clampedNeeded * 2
+        self.maxKeysPerFrame = min(max(1, maxKeysPerFrame), Self.maxAllowedKeysPerFrame)
+    }
+
+    /// Records the candidates seen in a single frame.
+    /// Returns a candidate once `needed` frames agree without a near-tie, then clears vote state.
+    public mutating func add(_ keys: Set<String>) -> String? {
+        guard !keys.isEmpty, keys.count <= maxKeysPerFrame else { return nil }
+        recent.append(keys)
+        if recent.count > maxWindow {
+            recent.removeFirst(recent.count - maxWindow)
+        }
+
+        var counts: [String: Int] = [:]
+        counts.reserveCapacity(keys.count)
+        for frame in recent {
+            for key in frame {
+                counts[key, default: 0] += 1
+            }
+        }
+
+        var bestKey: String?
+        var bestCount = 0
+        var secondCount = 0
+        for (key, count) in counts {
+            if count > bestCount {
+                secondCount = bestCount
+                bestKey = key
+                bestCount = count
+            } else if count > secondCount {
+                secondCount = count
+            }
+        }
+
+        guard let candidate = bestKey, bestCount >= needed else { return nil }
+        // Near ties mean the camera cannot decide between two readings.
+        if secondCount * 2 > bestCount { return nil }
+
+        reset()
+        return candidate
+    }
+
+    /// Clears all buffered frame votes (for example, on cancel or after leaving the scanner).
+    public mutating func reset() {
+        recent.removeAll(keepingCapacity: false)
+    }
+}
+
+extension KeyVote: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String { "KeyVote(hidden)" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: []) }
+}
+
+/// Runs Vision text recognition strictly on device without language correction, logging, or storage.
+public enum KeyReader {
+    private static let fullRegion = CGRect(x: 0, y: 0, width: 1, height: 1)
+    private static let maxObservations = 128
+
+    /// Reads text lines from a camera pixel buffer inside `region` (normalized Vision coordinates).
+    /// Returns an empty array if the buffer or region is invalid.
+    public static func lines(
+        in buffer: CVPixelBuffer,
+        orientation: CGImagePropertyOrientation,
+        region: CGRect
+    ) -> [String] {
+        guard CVPixelBufferGetWidth(buffer) > 0, CVPixelBufferGetHeight(buffer) > 0,
+              let safeRegion = clampedRegion(region) else { return [] }
+        return read(VNImageRequestHandler(cvPixelBuffer: buffer, orientation: orientation), region: safeRegion)
+    }
+
+    static func lines(in image: CGImage) -> [String] {
+        guard image.width > 0, image.height > 0 else { return [] }
+        return read(VNImageRequestHandler(cgImage: image), region: fullRegion)
+    }
+
+    private static func clampedRegion(_ region: CGRect) -> CGRect? {
+        guard !region.isNull, !region.isInfinite, !region.isEmpty else { return nil }
+        let components = [region.origin.x, region.origin.y, region.size.width, region.size.height]
+        guard components.allSatisfy(\.isFinite), region.width > 0, region.height > 0 else { return nil }
+        let clipped = region.intersection(fullRegion)
+        guard !clipped.isNull, !clipped.isEmpty, clipped.width > 0, clipped.height > 0 else { return nil }
+        return clipped
+    }
+
+    private static func read(_ handler: VNImageRequestHandler, region: CGRect) -> [String] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        // Language correction would bend a random key toward real words.
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["en-US"]
+        request.regionOfInterest = region
+        try? handler.perform([request])
+        // From the top down, so the parts of a wrapped key are in order.
+        return (request.results ?? [])
+            .sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+            .prefix(maxObservations)
+            .compactMap { $0.topCandidates(1).first?.string }
+    }
+}
