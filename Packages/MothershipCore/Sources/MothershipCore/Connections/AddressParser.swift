@@ -16,7 +16,7 @@ public enum AddressParser {
         let trimmed = try cleanedInput(text)
         guard !trimmed.isEmpty else { throw .empty }
         let base = String(trimmed.unicodeScalars.prefix { $0 != "?" && $0 != "#" })
-        let hasScheme = base.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*://"#, options: .regularExpression) != nil
+        let hasScheme = hasExplicitScheme(base)
         let address = hasScheme ? base : "http://" + base
         var parts = try validatedComponents(address)
         guard let host = parts.host?.lowercased() else { throw .invalid }
@@ -37,6 +37,10 @@ public enum AddressParser {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.contains(where: \.isWhitespace), !value.contains("\\") else { throw .invalid }
         return value
+    }
+
+    static func hasExplicitScheme(_ text: String) -> Bool {
+        text.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*://"#, options: .regularExpression) != nil
     }
 
     static func validatedComponents(_ address: String) throws(AddressProblem) -> URLComponents {

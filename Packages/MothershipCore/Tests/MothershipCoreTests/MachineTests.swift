@@ -230,6 +230,11 @@ struct MachineTests {
         let percent = try MachineLink(machineID: id, portInput: "8989", path: " /sonarr%20app/ ")
         #expect(percent.path == "/sonarr%20app")
         #expect(percent.url(host: "nas.local")?.absoluteString == "http://nas.local:8989/sonarr%2520app")
+
+        let trailingSpace = try MachineLink(machineID: id, portInput: "8989", path: "/sonarr /")
+        #expect(trailingSpace.path == MachineLink(machineID: id, port: 8989, path: "/sonarr /").path)
+        #expect(trailingSpace.path == "/sonarr ")
+        #expect(trailingSpace.url(host: "nas.local")?.absoluteString == "http://nas.local:8989/sonarr%20")
     }
 
     @Test(arguments: [
@@ -237,6 +242,7 @@ struct MachineTests {
         "https://evil.example",
         "//evil.example/sonarr",
         "/sonarr?apikey=example",
+        "/sonarr?\u{FE0F}apikey=example",
         "/sonarr#section",
         "/sonarr@evil.example",
         "/sonarr\\admin",
@@ -244,6 +250,11 @@ struct MachineTests {
         "..",
         "/sonarr/./api",
         "/sonarr/../admin",
+        "/sonarr/. /",
+        "/sonarr/.. /",
+        "/sonarr/../\u{FE0F}admin",
+        "/sonarr/../\u{0301}admin",
+        "/sonarr/./\u{0301}admin",
         "/sonarr\nadmin"
     ])
     func validatedLinkRejectsUnsafePaths(path: String) {
@@ -297,6 +308,15 @@ struct MachineTests {
         )
         #expect(explicitBarePort.ownLocal == "http://192.168.1.55:9000")
         #expect(explicitBarePort.ownSecond == "https://sonarr.example.com:9000/sonarr")
+
+        let strippedQueryAndFragment = try MachineLink(
+            machineID: machineID,
+            portInput: "8989",
+            ownLocal: "nas.local/sonarr?next=https://example.com",
+            ownSecond: "https://sonarr.example.com/sonarr?apikey=example#section"
+        )
+        #expect(strippedQueryAndFragment.ownLocal == "http://nas.local:8989/sonarr")
+        #expect(strippedQueryAndFragment.ownSecond == "https://sonarr.example.com/sonarr")
     }
 
     @Test(arguments: [
@@ -305,7 +325,9 @@ struct MachineTests {
         ("ftp://nas.local", .unsupportedScheme),
         ("192.168.1.55:99999", .invalid),
         ("https://sonarr.example.com/bad%2", .invalid),
-        ("sonarr.example.com/sonarr\\admin", .invalid)
+        ("sonarr.example.com/sonarr\\admin", .invalid),
+        ("nas.local/base/../other", .invalid),
+        ("https://example.com/%2e%2e/other", .invalid)
     ])
     func validatedLinkRejectsInvalidOverridesInBothSlots(override: String, problem: AddressProblem) {
         let machineID = UUID()
