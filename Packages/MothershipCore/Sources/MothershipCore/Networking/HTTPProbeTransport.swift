@@ -25,6 +25,7 @@ final class HTTPProbeTransport: ServiceTransport {
         self.exchange = { request, guarder in
             let (bytes, response) = try await session.bytes(for: request, delegate: guarder)
             defer { bytes.task.cancel() }
+            _ = try Self.accepted(response, guarder: guarder)
             var data = Data()
             for try await byte in bytes {
                 guard data.count < Self.bodyLimit else { throw HTTPProbeError.bodyTooLarge }
@@ -70,11 +71,15 @@ final class HTTPProbeTransport: ServiceTransport {
             throw guarder.problem ?? ServiceError.transportFailure(error)
         }
         try recheck()
-        if let problem = guarder.problem { throw problem }
+        let http = try Self.accepted(response, guarder: guarder)
         guard data.count <= Self.bodyLimit else { throw HTTPProbeError.bodyTooLarge }
+        return ServiceResponse(http: http, data: data)
+    }
+    private static func accepted(_ response: URLResponse, guarder: HTTPTaskGuard) throws -> HTTPURLResponse {
+        if let problem = guarder.problem { throw problem }
         guard let http = response as? HTTPURLResponse else { throw HTTPProbeError.unexpectedResponse }
         guard http.isAccepted(probe: true, challenge: false) else { throw HTTPProbeError.status(http.statusCode) }
-        return ServiceResponse(http: http, data: data)
+        return http
     }
 }
 

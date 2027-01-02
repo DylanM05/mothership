@@ -106,6 +106,13 @@ import Testing
         await #expect(throws: HTTPProbeError.bodyTooLarge) { try await transport.send(probe) }
     }
 
+    @Test func rejectedStatusTakesPrecedenceOverOversizedBody() async {
+        let transport = HTTPProbeTransport(address: address) { request, _ in
+            (Data(count: HTTPProbeTransport.bodyLimit + 1), HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!)
+        }
+        await #expect(throws: HTTPProbeError.status(403)) { try await transport.send(probe) }
+    }
+
     @Test func detectsTunnelLossDuringExchange() async {
         let state = TunnelState()
         let transport = HTTPProbeTransport(address: ServiceAddress(url: URL(string: "http://100.64.0.1")!),
