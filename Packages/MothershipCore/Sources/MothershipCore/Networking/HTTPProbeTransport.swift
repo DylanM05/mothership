@@ -1,0 +1,62 @@
+import Foundation
+
+/// A credential-free transport used only to identify a service.
+final class HTTPProbeTransport: ServiceTransport {
+    typealias Exchange = @Sendable (URLRequest, HTTPTaskGuard) async throws -> (Data, URLResponse)
+
+    private let address: ServiceAddress
+    private let tailscaleConnected: @Sendable () -> Bool
+    private let exchange: Exchange
+    private let session: URLSession?
+
+    init(address: ServiceAddress, tailscaleConnected: @escaping @Sendable () -> Bool = TailscaleStatus.isConnected) {
+        self.address = address
+        self.tailscaleConnected = tailscaleConnected
+        let session = URLSession(configuration: .service())
+        self.session = session
+        self.exchange = { request, guarder in try await session.data(for: request, delegate: guarder) }
+    }
+
+    init(address: ServiceAddress, tailscaleConnected: @escaping @Sendable () -> Bool = TailscaleStatus.isConnected,
+         exchange: @escaping Exchange) {
+        self.address = address
+        self.tailscaleConnected = tailscaleConnected
+        self.exchange = exchange
+        self.session = nil
+    }
+
+    deinit { session?.finishTasksAndInvalidate() }
+
+    func send(_ request: ServiceRequest) async throws -> ServiceResponse {
+        guard !request.sendsKey, request.method == "GET", request.canReplay, request.body == nil, request.query.isEmpty else {
+            throw HTTPProbeError.invalidRequest
+        }
+        guard let prepared = request.urlRequest(for: address) else { throw HTTPProbeError.invalidRequest }
+        let permit = RoutePermit.active
+        let recheck: @Sendable () throws -> Void = { [address, tailscaleConnected] in
+            guard !Task.isCancelled else { throw ServiceError.cancelled }
+            try permit?.check()
+            try SecretPolicy.check(address, sendsSecrets: false, tailscaleConnected: tailscaleConnected)
+        }
+        try recheck()
+        let guarder = HTTPTaskGuard(acceptedCertificate: address.acceptedCertificate, original: request, recheck: recheck)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await exchange(prepared, guarder)
+        } catch {
+            try recheck()
+            throw guarder.problem ?? ServiceError.transportFailure(error)
+        }
+        try recheck()
+        if let problem = guarder.problem { throw problem }
+        guard let http = response as? HTTPURLResponse else { throw HTTPProbeError.unexpectedResponse }
+        guard http.isAccepted(probe: true, challenge: false) else { throw HTTPProbeError.status(http.statusCode) }
+        return ServiceResponse(http: http, data: data)
+    }
+}
+
+enum HTTPProbeError: Error, Equatable, Sendable {
+    case invalidRequest, unexpectedResponse
+    case status(Int)
+}
