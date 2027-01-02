@@ -174,4 +174,29 @@ struct DeviceCacheTests {
         #expect(await failing.data("old", connection: a) == Data([1]))
     }
 
+    @Test func purgeBeforeUnpressuredWriteIsReconciled() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = DeviceCache(root: root, limit: 3)
+        try await cache.storeData(Data([1]), name: "a", connection: a)
+        try await cache.storeData(Data([2]), name: "b", connection: a)
+        try FileManager.default.removeItem(at: root.appending(path: a.uuidString).appending(path: DeviceCache.filename("b")))
+        try await cache.storeData(Data([3]), name: "c", connection: a)
+        try await cache.storeData(Data([4]), name: "d", connection: a)
+        #expect(await cache.data("a", connection: a) == Data([1]))
+    }
+
+    @Test func noncanonicalUnrelatedDirectoryIsIgnored() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lower = root.appending(path: a.uuidString.lowercased())
+        try FileManager.default.createDirectory(at: lower, withIntermediateDirectories: true)
+        try Data([9]).write(to: lower.appending(path: DeviceCache.filename("old")))
+        let cache = DeviceCache(root: root, limit: 1)
+        try await cache.storeData(Data([1]), name: "new", connection: a)
+        #expect(await cache.data("new", connection: a) == Data([1]))
+        if lower.path != root.appending(path: a.uuidString).path,
+           FileManager.default.fileExists(atPath: lower.appending(path: DeviceCache.filename("old")).path) {
+            #expect(try Data(contentsOf: lower.appending(path: DeviceCache.filename("old"))) == Data([9]))
+        }
+    }
+
 }

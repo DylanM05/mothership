@@ -71,16 +71,24 @@ public actor DeviceCache {
             guard safeFolder(connection) else { throw CacheError.unavailable }
             try FileManager.default.createDirectory(at: folder(connection), withIntermediateDirectories: true)
             guard safeFolder(connection), !isSymbolicLink(file(name, connection)) else { throw CacheError.unavailable }
-            if entries == nil { try scan() }
+            if entries == nil { try? scan() }
+            let directoryPath = folder(connection).standardizedFileURL.path
+            if let previous = directories[directoryPath], directoryDate(directoryPath) != previous {
+                do { try scan() } catch { entries = nil }
+            }
             let target = file(name, connection)
             if usage - (entries?[target]?.size ?? 0) > limit - data.count {
-                if directories.contains(where: { directoryDate($0.key) != $0.value }) { try scan() }
+                if directories.contains(where: { directoryDate($0.key) != $0.value }) {
+                    do { try scan() } catch { entries = nil }
+                }
             }
             try data.write(to: target, options: Self.writing)
-            usage = usage - (entries?[target]?.size ?? 0) + data.count
-            entries?[target] = Entry(size: data.count, used: Date())
-            refreshDirectory(folder(connection))
-            do { try trim(excluding: target) } catch { entries = nil }
+            if entries != nil {
+                usage = usage - (entries?[target]?.size ?? 0) + data.count
+                entries?[target] = Entry(size: data.count, used: Date())
+                refreshDirectory(folder(connection))
+                do { try trim(excluding: target) } catch { entries = nil }
+            }
 
         } catch {
             entries = nil
@@ -93,13 +101,22 @@ public actor DeviceCache {
             $0.value.used == $1.value.used ? $0.key.path < $1.key.path : $0.value.used < $1.value.used
         }
         var remaining: [(key: URL, value: Entry)]?
+        var failed = false
         while usage > limit {
             let victim = remaining != nil ? remaining?.popLast() : entries?.lazy.filter { $0.key != target }.min(by: older)
-            guard let victim, !isSymbolicLink(victim.key.deletingLastPathComponent()), !isSymbolicLink(victim.key) else { throw CacheError.unavailable }
-            do { try FileManager.default.removeItem(at: victim.key) }
-            catch {
+            guard let victim else { throw CacheError.unavailable }
+            do {
+                guard !isSymbolicLink(victim.key.deletingLastPathComponent()), !isSymbolicLink(victim.key) else { throw CacheError.unavailable }
+                try FileManager.default.removeItem(at: victim.key)
+            } catch {
                 let error = error as NSError
-                guard error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError else { throw error }
+                if error.domain != NSCocoaErrorDomain || error.code != NSFileNoSuchFileError {
+                    failed = true
+                    if remaining == nil {
+                        remaining = entries?.filter { $0.key != target && $0.key != victim.key }.sorted { older($1, $0) }
+                    }
+                    continue
+                }
             }
             usage -= victim.value.size
             entries?.removeValue(forKey: victim.key)
@@ -108,6 +125,7 @@ public actor DeviceCache {
                 remaining = entries?.filter { $0.key != target }.sorted { older($1, $0) }
             }
         }
+        if failed { entries = nil }
     }
 
     private func directoryDate(_ path: String) -> Date? {
@@ -159,7 +177,8 @@ public actor DeviceCache {
         }
         var found: [URL: Entry] = [:]
         var total = 0
-        for directory in directories where UUID(uuidString: directory.lastPathComponent) != nil && !isSymbolicLink(directory) {
+        for candidate in directories {
+            guard let directory = ownedDirectory(candidate) else { continue }
             for file in try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) {
                 let values = try file.resourceValues(forKeys: keys)
                 guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
@@ -173,9 +192,22 @@ public actor DeviceCache {
         entries = found
         usage = total
         self.directories = [:]
-        for directory in directories where UUID(uuidString: directory.lastPathComponent) != nil && !isSymbolicLink(directory) {
-            refreshDirectory(directory)
+        for candidate in directories {
+            if let directory = ownedDirectory(candidate) { refreshDirectory(directory) }
         }
+    }
+
+    private func ownedDirectory(_ candidate: URL) -> URL? {
+        guard let id = UUID(uuidString: candidate.lastPathComponent), !isSymbolicLink(candidate) else { return nil }
+        let canonical = folder(id)
+        guard !isSymbolicLink(canonical) else { return nil }
+        if candidate.lastPathComponent == id.uuidString { return canonical }
+        let manager = FileManager.default
+        guard let a = try? manager.attributesOfItem(atPath: candidate.path),
+              let b = try? manager.attributesOfItem(atPath: canonical.path),
+              let inode = a[.systemFileNumber] as? NSNumber, inode == b[.systemFileNumber] as? NSNumber,
+              let device = a[.systemNumber] as? NSNumber, device == b[.systemNumber] as? NSNumber else { return nil }
+        return canonical
     }
 
     private func valid(_ name: String) -> Bool {
