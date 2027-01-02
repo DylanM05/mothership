@@ -67,7 +67,7 @@ struct SonarrAddressPreviewView: View {
                 .accessibilityLabel(accessibilityLabel)
 
             if let result = Self.preview(for: text.wrappedValue) {
-                previewRow(for: result)
+                previewRow(for: result, text: text)
             }
         } header: {
             Text(title)
@@ -77,7 +77,7 @@ struct SonarrAddressPreviewView: View {
     }
 
     @ViewBuilder
-    private func previewRow(for result: AddressPreviewResult) -> some View {
+    private func previewRow(for result: AddressPreviewResult, text: Binding<String>) -> some View {
         switch result {
         case .valid(let url, let safety):
             VStack(alignment: .leading, spacing: 8) {
@@ -91,6 +91,21 @@ struct SonarrAddressPreviewView: View {
                     Text("Drops recognized page paths (e.g. /settings), queries, and fragments. Check the path prefix.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+
+                if let suggestedURL = SonarrAddressPreview.suggestedDefaultPortURL(for: url) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Button("Use port \(SonarrAddressPreview.defaultPort)") {
+                            text.wrappedValue = suggestedURL.absoluteString
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.subheadline.weight(.medium))
+
+                        Text("Replaces this field with \(suggestedURL.absoluteString), dropping recognized page paths, queries, and fragments.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .privacySensitive()
+                    }
                 }
 
                 let guidance = Self.safetyGuidance(for: safety)

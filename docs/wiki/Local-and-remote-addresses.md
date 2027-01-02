@@ -43,6 +43,13 @@ The preview is strictly local and temporary:
 - Base URL inference drops recognized page paths (such as `/settings`), query
   strings, and fragments. Check that the inferred path prefix matches your
   setup.
+- For a parsed plain HTTP home network or Tailscale address with no port, the
+  field offers an explicit **Use port 8989** button. Tapping it replaces only
+  that field with the inferred base URL on port `8989` (preserving IPv6 hosts
+  and percent-encoded paths, while dropping recognized page paths, queries, and
+  fragments). The preview never rewrites your input automatically, and never
+  suggests a port for HTTPS addresses, public plain HTTP addresses, invalid
+  addresses, or addresses that already specify a port.
 - Plain HTTP to a public address displays a warning. Do not send credentials
   over plain HTTP to a public address; use HTTPS or a Tailscale address with an
   active tunnel.
