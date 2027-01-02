@@ -70,6 +70,9 @@ address preview from the welcome screen.
   characters.
 - An exactly empty key field can keep a valid key explicitly supplied from
   the existing connection. A field containing only whitespace is invalid.
-- Key entry prepares credentials in memory. Callers provide the complete set
-  of proxy headers for the current connection. The connection flow handles
-  address approval, service verification, storage, and network requests.
+- Key entry prepares credentials in memory. Callers supply the complete set
+  of desired proxy headers every time. Pass the existing headers to keep them
+  or an empty dictionary to clear them. Header names and values also reject
+  literal copies of the current or previous key when it has Sonarr's
+  32-character hexadecimal format. The connection flow handles address
+  approval, service verification, storage, and network requests.

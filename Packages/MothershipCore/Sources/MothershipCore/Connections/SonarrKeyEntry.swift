@@ -11,12 +11,13 @@ public enum SonarrKeyEntryError: Error, Equatable, Sendable {
 /// Prepares Sonarr credentials in memory for the connection flow.
 public enum SonarrKeyEntry {
     /// Trims a typed or pasted key. An exactly empty field keeps the key from
-    /// explicitly supplied existing credentials. When editing, pass the existing
-    /// credentials and the complete set of proxy headers for the current connection.
+    /// explicitly supplied existing credentials. Pass the complete set of desired
+    /// proxy headers, or an empty dictionary if the connection should have none.
+    /// Pass the existing credentials when editing.
     public static func manual(
         _ input: String,
         editing existing: ServiceCredentials? = nil,
-        customHeaders: [String: String] = [:]
+        customHeaders: [String: String]
     ) throws(SonarrKeyEntryError) -> ServiceCredentials {
         let key: String
         if input.isEmpty {
@@ -32,18 +33,23 @@ public enum SonarrKeyEntry {
     }
 
     /// Pass the exact candidate the user reviewed, including any edits, and set
-    /// `confirmed` only after the user confirms that final value. When editing,
-    /// pass the existing credentials and the complete set of current proxy headers.
+    /// `confirmed` only after the user confirms that final value. Pass the complete
+    /// set of desired proxy headers, or an empty dictionary if the connection
+    /// should have none. Pass the existing credentials when editing.
     public static func scanned(
         _ candidate: String,
         confirmed: Bool,
         editing existing: ServiceCredentials? = nil,
-        customHeaders: [String: String] = [:]
+        customHeaders: [String: String]
     ) throws(SonarrKeyEntryError) -> ServiceCredentials {
         guard confirmed else { throw .scanNotConfirmed }
-        guard let format = KeyFormat(.sonarr), candidate.utf8.count == format.length,
-              candidate.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { throw .invalidScannedKey }
+        guard isSonarrKey(candidate) else { throw .invalidScannedKey }
         return try credentials(for: candidate, editing: existing, customHeaders: customHeaders)
+    }
+
+    private static func isSonarrKey(_ key: String) -> Bool {
+        guard let format = KeyFormat(.sonarr), key.utf8.count == format.length else { return false }
+        return key.allSatisfy { $0.isASCII && $0.isHexDigit }
     }
 
     private static func credentials(
@@ -52,11 +58,21 @@ public enum SonarrKeyEntry {
         customHeaders: [String: String]
     ) throws(SonarrKeyEntryError) -> ServiceCredentials {
         let credentials = ServiceCredentials(secret: .apiKey(key), customHeaders: customHeaders)
-        guard credentials.hasValidProxyHeaders else { throw .invalidProxyHeaders }
-        if let existing {
-            let previous = ServiceCredentials(secret: existing.secret, customHeaders: customHeaders)
-            guard previous.hasValidProxyHeaders else { throw .invalidProxyHeaders }
+        guard hasValidProxyHeaders(credentials) else { throw .invalidProxyHeaders }
+        guard let existing else { return credentials }
+        if case let .apiKey(previousKey) = existing.secret, previousKey.utf8.elementsEqual(key.utf8) {
+            return credentials
         }
+        let previous = ServiceCredentials(secret: existing.secret, customHeaders: customHeaders)
+        guard hasValidProxyHeaders(previous) else { throw .invalidProxyHeaders }
         return credentials
+    }
+
+    private static func hasValidProxyHeaders(_ credentials: ServiceCredentials) -> Bool {
+        guard credentials.hasValidProxyHeaders else { return false }
+        guard case let .apiKey(key) = credentials.secret, isSonarrKey(key) else { return true }
+        return !credentials.customHeaders.contains { name, value in
+            name.range(of: key, options: .literal) != nil || value.range(of: key, options: .literal) != nil
+        }
     }
 }
