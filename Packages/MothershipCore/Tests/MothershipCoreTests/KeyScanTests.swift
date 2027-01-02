@@ -132,6 +132,32 @@ import Testing
         #expect(noisy.add([sample]) == sample)
     }
 
+    @Test func votesAgeOutAcrossBlankAndNoisyFramesAndRequireCurrentFrameWinner() {
+        let alt = "1b2c3d4e5f60718293a4b5c6d7e8f90a"
+        let third = "2c3d4e5f60718293a4b5c6d7e8f90a1b"
+        let overlimit: Set<String> = [sample, alt, third]
+
+        // 3 A then many blank/noisy frames ages out stale A votes: 1 A is nil, 3 more A accepts.
+        var aging = KeyVote(needed: 4, maxKeysPerFrame: 2)
+        for _ in 0..<3 {
+            #expect(aging.add([sample]) == nil)
+        }
+        for _ in 0..<4 {
+            #expect(aging.add([]) == nil)
+            #expect(aging.add(overlimit) == nil)
+        }
+        #expect(aging.add([sample]) == nil)
+        #expect(aging.add([sample]) == nil)
+        #expect(aging.add([sample]) == nil)
+        #expect(aging.add([sample]) == sample)
+
+        // Singleton sequence B A A A B B A A C must not emit A on frame C.
+        var sequence = KeyVote(needed: 4)
+        for key in [alt, sample, sample, sample, alt, alt, sample, sample, third] {
+            #expect(sequence.add([key]) == nil)
+        }
+    }
+
     @Test func voteResetAndRedactedReflection() {
         var vote = KeyVote(needed: 4)
         #expect(vote.add([sample]) == nil)

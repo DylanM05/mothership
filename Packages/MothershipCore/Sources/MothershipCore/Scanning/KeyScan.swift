@@ -8,6 +8,7 @@ import Vision
 /// Returned values are candidates for manual confirmation only and are never stored or logged.
 public struct KeyFormat: Sendable {
     private static let sonarrKeyLength = 32
+    // Legacy limit applies after equivalent glyph normalization (`lookalikes`).
     private static let maxCorrections = 6
     private static let maxLines = 128
     private static let maxLineScalars = 1024
@@ -197,16 +198,18 @@ public struct KeyVote: Sendable {
     }
 
     /// Records the candidates seen in a single frame.
-    /// Returns a candidate once `needed` frames agree without a near-tie, then clears vote state.
+    /// Every call ages the window, recording empty or over-limit frames as empty so stale candidates expire.
+    /// Returns a candidate only if it is present in the latest frame and `needed` frames agree without a near-tie, then clears vote state.
     public mutating func add(_ keys: Set<String>) -> String? {
-        guard !keys.isEmpty, keys.count <= maxKeysPerFrame else { return nil }
-        recent.append(keys)
+        let accepted = keys.count <= maxKeysPerFrame ? keys : []
+        recent.append(accepted)
         if recent.count > maxWindow {
             recent.removeFirst(recent.count - maxWindow)
         }
+        guard !accepted.isEmpty else { return nil }
 
         var counts: [String: Int] = [:]
-        counts.reserveCapacity(keys.count)
+        counts.reserveCapacity(accepted.count)
         for frame in recent {
             for key in frame {
                 counts[key, default: 0] += 1
@@ -226,7 +229,7 @@ public struct KeyVote: Sendable {
             }
         }
 
-        guard let candidate = bestKey, bestCount >= needed else { return nil }
+        guard let candidate = bestKey, bestCount >= needed, accepted.contains(candidate) else { return nil }
         // Near ties mean the camera cannot decide between two readings.
         if secondCount * 2 > bestCount { return nil }
 
