@@ -73,7 +73,7 @@ public struct MachineLink: Codable, Hashable, Sendable {
         let port = try Self.validatedPort(portInput)
         let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPath.unicodeScalars.starts(with: "//".unicodeScalars),
-              !trimmedPath.contains("://") else {
+              trimmedPath.range(of: "://", options: .literal) == nil else {
             throw .invalid
         }
         let localOverride = try Self.validatedOverride(ownLocal, port: port)
@@ -87,6 +87,17 @@ public struct MachineLink: Codable, Hashable, Sendable {
             ownSecond: secondOverride
         )
         try Self.validateDecodedPath(self.path)
+        let hasValidPrefix = self.path.isEmpty || (
+            self.path.hasPrefix("/")
+                && self.path.range(of: "//", options: .literal) == nil
+        )
+        let reopened = MachineLink(machineID: machineID, port: port, usesHTTPS: usesHTTPS, path: self.path)
+        guard hasValidPrefix,
+              self.path.trimmingCharacters(in: .whitespacesAndNewlines) == self.path,
+              reopened.path == self.path,
+              url(host: "localhost") != nil else {
+            throw .invalid
+        }
     }
 
     private static let unsafePathScalars: Set<Unicode.Scalar> = ["?", "#", "@", "\\"]
@@ -128,8 +139,7 @@ public struct MachineLink: Codable, Hashable, Sendable {
             throw .invalid
         }
         try validateDecodedPath(decodedPath)
-        let base = String(trimmed.unicodeScalars.prefix { $0 != "?" && $0 != "#" })
-        if !AddressParser.hasExplicitScheme(base), url.scheme == "http", url.port == nil {
+        if !AddressParser.hasExplicitScheme(trimmed), url.scheme == "http", url.port == nil {
             parts.port = port
         }
         guard let result = parts.url else { throw .invalid }

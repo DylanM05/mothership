@@ -231,16 +231,32 @@ struct MachineTests {
         #expect(percent.path == "/sonarr%20app")
         #expect(percent.url(host: "nas.local")?.absoluteString == "http://nas.local:8989/sonarr%2520app")
 
-        let trailingSpace = try MachineLink(machineID: id, portInput: "8989", path: "/sonarr /")
-        #expect(trailingSpace.path == MachineLink(machineID: id, port: 8989, path: "/sonarr /").path)
-        #expect(trailingSpace.path == "/sonarr ")
-        #expect(trailingSpace.url(host: "nas.local")?.absoluteString == "http://nas.local:8989/sonarr%20")
+        let machine = Machine(id: id, name: "NAS", local: "nas.local", second: nil)
+        for input in ["", "   ", "/", " /sonarr/ ", "sonarr.v4", " /my sonarr/ ", " /sonarr%20app/ "] {
+            let link = try MachineLink(machineID: id, portInput: "8989", path: input)
+            let reopened = MachineLink(machineID: id, port: link.port, usesHTTPS: link.usesHTTPS, path: link.path)
+            #expect(reopened.path == link.path)
+            let originalURL = try #require(link.url(host: "nas.local"))
+            #expect(reopened.url(host: "nas.local") == originalURL)
+
+            var connection = ServiceConnection(kind: .sonarr, name: "Sonarr", link: link)
+            connection.resolve(machine)
+            var restored = try JSONDecoder().decode(ServiceConnection.self, from: JSONEncoder().encode(connection))
+            restored.link = reopened
+            restored.resolve(machine)
+            #expect(restored.local?.url == originalURL)
+        }
     }
 
     @Test(arguments: [
         "http://evil.example/sonarr",
         "https://evil.example",
         "//evil.example/sonarr",
+        "/sonarr /",
+        "\u{0301}z",
+        "/\u{0301}z",
+        "//\u{0301}z",
+        "/x://\u{0301}z",
         "/sonarr?apikey=example",
         "/sonarr?\u{FE0F}apikey=example",
         "/sonarr#section",
