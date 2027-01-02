@@ -46,14 +46,24 @@ public struct KeyFormat: Sendable {
 
         // A narrow box wraps a long key, so its remainder stands alone on the lines below.
         for start in words.indices {
-            guard var joined = words[start].last else { continue }
+            guard var joined = words[start].last, joined != Self.boundary else { continue }
             for next in words[(start + 1)...].prefix(Self.maxWrappedContinuations) {
-                guard next.count == 1 else { break }
+                let endsWithBoundary: Bool
+                if next.count == 1 {
+                    endsWithBoundary = false
+                } else if next.count == 2, next[1] == Self.boundary {
+                    endsWithBoundary = true
+                } else {
+                    break
+                }
                 let segment = next[0]
+                guard segment != Self.boundary else { break }
                 guard joined.unicodeScalars.count + segment.unicodeScalars.count <= length else { break }
                 joined += segment
-                guard let key = match(joined) else { continue }
-                found.insert(key)
+                if let key = match(joined) {
+                    found.insert(key)
+                }
+                if endsWithBoundary { break }
             }
         }
 

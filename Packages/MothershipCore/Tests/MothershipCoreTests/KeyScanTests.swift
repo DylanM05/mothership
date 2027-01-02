@@ -38,13 +38,19 @@ import Testing
         #expect(format.keys(in: ["token=\(firstHalf)", secondHalf]) == [sample])
         // Hard URL field boundaries must not join fragments on one line or across wrapped lines.
         let hardBoundaries = ["&", "?", "#", ";", ":", ",", "\"", "'", "<", ">", "/"]
+        let part1 = String(sample.prefix(8))
+        let part2 = String(sample.dropFirst(8).prefix(8))
         for boundary in hardBoundaries {
             #expect(format.keys(in: ["token=\(firstHalf)\(boundary)\(secondHalf)"]).isEmpty, "\(boundary)")
             #expect(format.keys(in: ["\(firstHalf)\(boundary)", secondHalf]).isEmpty, "\(boundary)")
             #expect(format.keys(in: [firstHalf, "\(boundary)\(secondHalf)"]).isEmpty, "\(boundary)")
             #expect(format.keys(in: [firstHalf, boundary, secondHalf]).isEmpty, "\(boundary)")
             #expect(format.keys(in: [firstHalf, " \(boundary) ", secondHalf]).isEmpty, "\(boundary)")
+            // A trailing boundary completes a wrapped key, but an incomplete fragment ending in a boundary stops.
+            #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf)\(boundary)"]) == [sample], "\(boundary)")
+            #expect(format.keys(in: ["token=\(part1)", "\(part2)\(boundary)", secondHalf]).isEmpty, "\(boundary)")
         }
+        #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf) Copy&"]).isEmpty)
         #expect(format.keys(in: ["https://server.local/api?token=\(firstHalf)&other=\(secondHalf)"]).isEmpty)
         #expect(format.keys(in: ["https://server.local/api?token=\(sample)&other=1"]) == [sample])
         #expect(format.keys(in: ["https://server.local/api?token=\(sample)#fragment"]) == [sample])
