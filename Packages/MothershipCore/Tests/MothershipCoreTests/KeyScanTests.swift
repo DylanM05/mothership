@@ -37,7 +37,7 @@ import Testing
         #expect(format.keys(in: ["token=", firstHalf, secondHalf]) == [sample])
         #expect(format.keys(in: ["token=\(firstHalf)", secondHalf]) == [sample])
         // Hard URL field boundaries must not join fragments on one line or across wrapped lines.
-        let hardBoundaries = ["&", "?", "#", ";", ":", ",", "\"", "'", "<", ">", "/"]
+        let hardBoundaries = ["&", "?", "#", ";", ":", ",", "\"", "'", "<", ">"]
         let part1 = String(sample.prefix(8))
         let part2 = String(sample.dropFirst(8).prefix(8))
         for boundary in hardBoundaries {
@@ -50,6 +50,23 @@ import Testing
             #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf)\(boundary)"]) == [sample], "\(boundary)")
             #expect(format.keys(in: ["token=\(part1)", "\(part2)\(boundary)", secondHalf]).isEmpty, "\(boundary)")
         }
+        // Slashes remain non-hex characters inside a token so URL path IDs do not join or burn the word cap.
+        #expect(format.keys(in: ["https://server.local/api/\(firstHalf)", secondHalf]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api/\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api/\(firstHalf)/\(secondHalf)"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api/\(firstHalf)/", secondHalf]).isEmpty)
+        #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf)/"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p?token=\(sample)"]) == [sample])
+        // Fragments after '#' are ignored while keys before '#' are preserved.
+        #expect(format.keys(in: ["https://server.local/api?token=other#\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api#\(sample)"]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api?token=other#\(firstHalf)", secondHalf]).isEmpty)
+        #expect(format.keys(in: ["https://server.local/api?token=\(firstHalf)", "\(secondHalf)#other"]) == [sample])
+        // Wrapped continuation ending in a boundary completes even if more fields follow, then stops.
+        #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf)&other=1"]) == [sample])
+        #expect(format.keys(in: ["token=\(part1)", "\(part2)&other=1", secondHalf]).isEmpty)
+        #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf) Copy&other=1"]).isEmpty)
+        #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf) Copy"]).isEmpty)
         #expect(format.keys(in: ["token=\(firstHalf)", "\(secondHalf) Copy&"]).isEmpty)
         #expect(format.keys(in: ["https://server.local/api?token=\(firstHalf)&other=\(secondHalf)"]).isEmpty)
         #expect(format.keys(in: ["https://server.local/api?token=\(sample)&other=1"]) == [sample])

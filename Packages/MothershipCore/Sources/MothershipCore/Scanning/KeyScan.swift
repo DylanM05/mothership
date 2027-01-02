@@ -36,6 +36,7 @@ public struct KeyFormat: Sendable {
                 var joined = ""
                 for end in start..<line.endIndex {
                     let word = line[end]
+                    guard word != Self.boundary else { break }
                     guard joined.unicodeScalars.count + word.unicodeScalars.count <= length else { break }
                     joined += word
                     if let key = match(joined) { found.insert(key) }
@@ -51,7 +52,7 @@ public struct KeyFormat: Sendable {
                 let endsWithBoundary: Bool
                 if next.count == 1 {
                     endsWithBoundary = false
-                } else if next.count == 2, next[1] == Self.boundary {
+                } else if next.count >= 2, next[1] == Self.boundary {
                     endsWithBoundary = true
                 } else {
                     break
@@ -100,7 +101,7 @@ public struct KeyFormat: Sendable {
         "\u{0458}": "j"  // ј -> j
     ]
 
-    private static let separators: Set<Character> = [":", "\"", "'", "<", ">", "&", "?", "#", ",", ";", "/"]
+    private static let separators: Set<Character> = [":", "\"", "'", "<", ">", "&", "?", ",", ";"]
     private static let boundary = "="
 
     private static let hexFixes: [Unicode.Scalar: Unicode.Scalar] = [
@@ -151,7 +152,12 @@ public struct KeyFormat: Sendable {
         }
 
         for char in String(normalized) {
-            if separators.contains(char) {
+            if char == "#" {
+                // Treat fragment identifiers as hard line terminators so fragment IDs never become candidates.
+                guard flushToken() else { return [] }
+                appendBoundary()
+                break
+            } else if separators.contains(char) {
                 guard flushToken() else { return [] }
                 appendBoundary()
             } else if char.isWhitespace {
