@@ -64,6 +64,88 @@ public struct MachineLink: Codable, Hashable, Sendable {
         self.path = parts.isEmpty ? "" : "/" + parts.joined(separator: "/")
     }
 
+    /// Creates a machine link from raw form inputs.
+    /// `path` is treated as decoded path text (not percent-encoded) and normalized once.
+    /// Nil overrides inherit from the machine, empty overrides disable the slot, and malformed inputs throw.
+    /// Override inputs have any query, fragment, and trailing app page segments removed by `AddressParser`.
+    public init(machineID: UUID, portInput: String, usesHTTPS: Bool = false, path: String = "",
+                ownLocal: String? = nil, ownSecond: String? = nil) throws(AddressProblem) {
+        let port = try Self.validatedPort(portInput)
+        let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPath.unicodeScalars.starts(with: "//".unicodeScalars),
+              trimmedPath.range(of: "://", options: .literal) == nil else {
+            throw .invalid
+        }
+        let localOverride = try Self.validatedOverride(ownLocal, port: port)
+        let secondOverride = try Self.validatedOverride(ownSecond, port: port)
+        self.init(
+            machineID: machineID,
+            port: port,
+            usesHTTPS: usesHTTPS,
+            path: path,
+            ownLocal: localOverride,
+            ownSecond: secondOverride
+        )
+        try Self.validateDecodedPath(self.path)
+        let hasValidPrefix = self.path.isEmpty || (
+            self.path.hasPrefix("/")
+                && self.path.range(of: "//", options: .literal) == nil
+        )
+        let reopened = MachineLink(machineID: machineID, port: port, usesHTTPS: usesHTTPS, path: self.path)
+        guard hasValidPrefix,
+              self.path.trimmingCharacters(in: .whitespacesAndNewlines) == self.path,
+              reopened.path == self.path,
+              url(host: "localhost") != nil else {
+            throw .invalid
+        }
+    }
+
+    private static let unsafePathScalars: Set<Unicode.Scalar> = ["?", "#", "@", "\\"]
+
+    private static func validatedPort(_ input: String) throws(AddressProblem) -> Int {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let port = Int(trimmed),
+              (1...65535).contains(port) else {
+            throw .invalid
+        }
+        return port
+    }
+
+    private static func validateDecodedPath(_ path: String) throws(AddressProblem) {
+        guard !path.unicodeScalars.contains(where: {
+            unsafePathScalars.contains($0) || CharacterSet.controlCharacters.contains($0)
+        }) else {
+            throw .invalid
+        }
+        let hasDotSegment = path.unicodeScalars
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .contains { segment in
+                let value = String(String.UnicodeScalarView(segment))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return value == "." || value == ".."
+            }
+        guard !hasDotSegment else { throw .invalid }
+    }
+
+    private static func validatedOverride(_ input: String?, port: Int) throws(AddressProblem) -> String? {
+        guard let input else { return nil }
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let url = try AddressParser.parse(trimmed)
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let decodedPath = parts.percentEncodedPath.removingPercentEncoding else {
+            throw .invalid
+        }
+        try validateDecodedPath(decodedPath)
+        if !AddressParser.hasExplicitScheme(trimmed), url.scheme == "http", url.port == nil {
+            parts.port = port
+        }
+        guard let result = parts.url else { throw .invalid }
+        return result.absoluteString
+    }
+
     func url(host: String) -> URL? {
         let scheme = usesHTTPS ? "https" : "http"
         guard (1...65535).contains(port), path.isEmpty || path.hasPrefix("/"),
