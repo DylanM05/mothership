@@ -25,6 +25,15 @@ import Testing
         #expect(format.keys(in: ["https://server.local/api?apikey=token=\(sample)"]) == [sample])
         #expect(format.keys(in: ["token=\(sample)"]) == [sample])
         #expect(format.keys(in: ["token="]).isEmpty)
+        let firstHalf = String(sample.prefix(16))
+        let secondHalf = String(sample.dropFirst(16))
+        // Empty token= suffix acts as a nonmatching boundary instead of bridging unrelated fragments.
+        #expect(format.keys(in: ["\(firstHalf) token= \(secondHalf)"]).isEmpty)
+        #expect(format.keys(in: ["\(firstHalf) token=", secondHalf]).isEmpty)
+        // Legitimate labeled and wrapped keys remain extractable.
+        #expect(format.keys(in: ["token= \(sample)"]) == [sample])
+        #expect(format.keys(in: ["token=", firstHalf, secondHalf]) == [sample])
+        #expect(format.keys(in: ["token=\(firstHalf)", secondHalf]) == [sample])
     }
 
     @Test func appliesOCRCorrectionsWithinLimit() throws {
@@ -87,6 +96,13 @@ import Testing
         // Key placed beyond the 16-word-per-line cap is ignored.
         let wideLine = (Array(repeating: "w", count: 16) + [sample]).joined(separator: " ")
         #expect(format.keys(in: [wideLine]).isEmpty)
+        // Line exceeding the 16-word cap must not truncate trailing words and bridge into the next line.
+        let firstHalf = String(sample.prefix(16))
+        let secondHalf = String(sample.dropFirst(16))
+        let truncatedBridgeLine = (Array(repeating: "w", count: 15) + [firstHalf, "trailing"]).joined(separator: " ")
+        #expect(format.keys(in: [truncatedBridgeLine, secondHalf]).isEmpty)
+        let overLimitMiddle = Array(repeating: "w", count: 17).joined(separator: " ")
+        #expect(format.keys(in: [firstHalf, overLimitMiddle, secondHalf]).isEmpty)
         // Oversized line with leading padding is rejected instead of truncating a prefix into a key.
         let oversized = String(repeating: "x", count: 2048) + " " + sample
         #expect(format.keys(in: [oversized]).isEmpty)

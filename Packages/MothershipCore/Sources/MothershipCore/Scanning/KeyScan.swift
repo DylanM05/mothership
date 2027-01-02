@@ -110,7 +110,8 @@ public struct KeyFormat: Sendable {
         }
         let parts = String(normalized)
             .split(whereSeparator: { $0.isWhitespace || separators.contains($0) })
-            .prefix(maxWordsPerLine)
+            .prefix(maxWordsPerLine + 1)
+        guard parts.count <= maxWordsPerLine else { return [] }
 
         var result: [String] = []
         result.reserveCapacity(parts.count)
@@ -118,6 +119,9 @@ public struct KeyFormat: Sendable {
             if part.contains("oken=") {
                 if let last = part.split(separator: "=", omittingEmptySubsequences: false).last, !last.isEmpty {
                     result.append(String(last))
+                } else {
+                    // Keep empty label suffixes as nonmatching boundaries so surrounding fragments cannot join.
+                    result.append(String(part))
                 }
             } else {
                 result.append(String(part))
