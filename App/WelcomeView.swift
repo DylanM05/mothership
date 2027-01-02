@@ -4,6 +4,7 @@ import SwiftUI
 struct WelcomeView: View {
     let buildInfo: BuildInfo?
     @State private var showsSonarrPreview = false
+    @State private var showsSonarrMachinePreview = false
 
     var body: some View {
         ScrollView {
@@ -34,6 +35,11 @@ struct WelcomeView: View {
                 }
                 .buttonStyle(.bordered)
                 .padding(.top, 8)
+
+                Button("Preview Sonarr machine") {
+                    showsSonarrMachinePreview = true
+                }
+                .buttonStyle(.bordered)
             }
             .multilineTextAlignment(.center)
             .padding()
@@ -42,6 +48,9 @@ struct WelcomeView: View {
         .defaultScrollAnchor(.center)
         .sheet(isPresented: $showsSonarrPreview) {
             SonarrAddressPreviewView()
+        }
+        .sheet(isPresented: $showsSonarrMachinePreview) {
+            SonarrMachinePreviewView()
         }
     }
 }

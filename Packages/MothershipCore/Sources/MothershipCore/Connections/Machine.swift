@@ -171,6 +171,16 @@ public struct MachineLink: Codable, Hashable, Sendable {
         return parts
     }
 
+    /// Resolves both slots against `machine` without mutating any connection.
+    /// Returns `nil` when `machineID` does not match `machine.id`.
+    public func resolved(for machine: Machine) -> MachineLinkPreview? {
+        guard machineID == machine.id else { return nil }
+        return MachineLinkPreview(
+            local: address(override: ownLocal, host: machine.local, previous: nil)?.url,
+            second: address(override: ownSecond, host: machine.second, previous: nil)?.url
+        )
+    }
+
     fileprivate func address(override: String?, host: String?, previous: ServiceAddress?) -> ServiceAddress? {
         let destination: URL?
         if let override {
@@ -180,6 +190,152 @@ public struct MachineLink: Codable, Hashable, Sendable {
         }
         guard let destination else { return nil }
         return previous?.url == destination ? previous : ServiceAddress(url: destination)
+    }
+}
+
+/// Preview of the resolved local and remote URLs for a machine link.
+public struct MachineLinkPreview: Equatable, Sendable {
+    public let local: URL?
+    public let second: URL?
+
+    public init(local: URL?, second: URL?) {
+        self.local = local
+        self.second = second
+    }
+
+    public var hasAddress: Bool {
+        local != nil || second != nil
+    }
+}
+
+/// Result of evaluating raw machine and link form inputs for offline preview.
+public struct MachineLinkFormEvaluation: Equatable, Sendable {
+    public let localHostEmpty: Bool
+    public let remoteHostEmpty: Bool
+    public let missingMachineHost: Bool
+    public let localHostProblem: AddressProblem?
+    public let remoteHostProblem: AddressProblem?
+    public let portProblem: AddressProblem?
+    public let pathProblem: AddressProblem?
+    public let localOverrideProblem: AddressProblem?
+    public let remoteOverrideProblem: AddressProblem?
+    public let preview: MachineLinkPreview?
+    public let missingResolvedAddress: Bool
+
+    /// Constructs `Machine` and `MachineLink` once on the valid fast path; diagnoses fields only on error.
+    public static func evaluate(
+        machineID: UUID,
+        localHost: String,
+        remoteHost: String,
+        portInput: String,
+        usesHTTPS: Bool,
+        basePath: String,
+        localOverride: String?,
+        remoteOverride: String?
+    ) -> Self {
+        let localHostEmpty = localHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let remoteHostEmpty = remoteHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let missingMachineHost = localHostEmpty && remoteHostEmpty
+
+        if !missingMachineHost,
+           let machine = try? Machine(id: machineID, localInput: localHost, secondInput: remoteHost),
+           let link = try? MachineLink(
+               machineID: machine.id,
+               portInput: portInput,
+               usesHTTPS: usesHTTPS,
+               path: basePath,
+               ownLocal: localOverride,
+               ownSecond: remoteOverride
+           ) {
+            let preview = link.resolved(for: machine)
+            return Self(
+                localHostEmpty: localHostEmpty,
+                remoteHostEmpty: remoteHostEmpty,
+                missingMachineHost: false,
+                localHostProblem: nil,
+                remoteHostProblem: nil,
+                portProblem: nil,
+                pathProblem: nil,
+                localOverrideProblem: nil,
+                remoteOverrideProblem: nil,
+                preview: preview,
+                missingResolvedAddress: preview.map { !$0.hasAddress } ?? false
+            )
+        }
+
+        let localHostProblem = localHostEmpty ? nil : validate { () throws(AddressProblem) -> Void in
+            _ = try Machine(id: machineID, localInput: localHost, secondInput: "")
+        }
+        let remoteHostProblem = remoteHostEmpty ? nil : validate { () throws(AddressProblem) -> Void in
+            _ = try Machine(id: machineID, localInput: "", secondInput: remoteHost)
+        }
+
+        let portProblem = validate { () throws(AddressProblem) -> Void in
+            _ = try MachineLink(machineID: machineID, portInput: portInput)
+        }
+        let pathProblem = portProblem == nil ? validate { () throws(AddressProblem) -> Void in
+            _ = try MachineLink(machineID: machineID, portInput: portInput, usesHTTPS: usesHTTPS, path: basePath)
+        } : nil
+
+        let localOverrideProblem = overrideProblem(
+            machineID: machineID,
+            portInput: portInput,
+            portValid: portProblem == nil,
+            input: localOverride,
+            isLocal: true
+        )
+        let remoteOverrideProblem = overrideProblem(
+            machineID: machineID,
+            portInput: portInput,
+            portValid: portProblem == nil,
+            input: remoteOverride,
+            isLocal: false
+        )
+
+        return Self(
+            localHostEmpty: localHostEmpty,
+            remoteHostEmpty: remoteHostEmpty,
+            missingMachineHost: missingMachineHost,
+            localHostProblem: localHostProblem,
+            remoteHostProblem: remoteHostProblem,
+            portProblem: portProblem,
+            pathProblem: pathProblem,
+            localOverrideProblem: localOverrideProblem,
+            remoteOverrideProblem: remoteOverrideProblem,
+            preview: nil,
+            missingResolvedAddress: false
+        )
+    }
+
+    private static func overrideProblem(
+        machineID: UUID,
+        portInput: String,
+        portValid: Bool,
+        input: String?,
+        isLocal: Bool
+    ) -> AddressProblem? {
+        guard portValid,
+              let input,
+              !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return validate { () throws(AddressProblem) -> Void in
+            _ = try MachineLink(
+                machineID: machineID,
+                portInput: portInput,
+                ownLocal: isLocal ? input : nil,
+                ownSecond: isLocal ? nil : input
+            )
+        }
+    }
+
+    private static func validate(_ block: () throws(AddressProblem) -> Void) -> AddressProblem? {
+        do {
+            try block()
+            return nil
+        } catch {
+            return error
+        }
     }
 }
 
