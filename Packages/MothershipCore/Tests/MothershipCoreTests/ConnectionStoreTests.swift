@@ -71,12 +71,39 @@ struct ConnectionStoreTests {
         #expect(defaults.data(forKey: "machines.v1") == bad)
     }
 
+    @Test func servicePathsRoundTripAndLegacyListRemainsEditable() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keys = FakeKeychain()
+        let store = ConnectionStore(defaults: defaults, keychain: keys)
+        let at = try AddressParser.parse("https://example.com/tenant%40home")
+        let question = try AddressParser.parse("https://example.com/tenant%3Fhome")
+        let first = ServiceConnection(kind: .sonarr, name: "First", local: ServiceAddress(url: at),
+                                      second: ServiceAddress(url: question))
+        var linked = ServiceConnection(kind: .sonarr, name: "Linked")
+        linked.link = MachineLink(machineID: UUID(), port: 80, ownLocal: at.absoluteString,
+                                  ownSecond: question.absoluteString)
+        try store.save(first, credentials: nil)
+        try store.save(linked, credentials: nil)
+        let reopened = ConnectionStore(defaults: defaults, keychain: keys)
+        #expect(try reopened.all() == [first, linked])
+
+        let ordinary = ServiceConnection(kind: .sonarr, name: "Ordinary")
+        defaults.set(try JSONEncoder().encode([ordinary, first, linked]), forKey: "connections.v1")
+        #expect(try reopened.all() == [ordinary, first, linked])
+        var edited = first
+        edited.name = "Edited"
+        try reopened.save(edited, credentials: nil)
+        #expect(try ConnectionStore(defaults: defaults, keychain: keys).all() == [ordinary, edited, linked])
+    }
+
     @Test func rejectsCredentialsInAddressesAndOverrides() throws {
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = ConnectionStore(defaults: defaults, keychain: FakeKeychain())
-        for address in ["https://user:password@example.com", "https://example.com/?token=secret", "https://example.com/#secret"] {
+        for address in ["https://user:password@example.com", "https://example.com/?token=secret", "https://example.com/#secret", "ftp://example.com", "https://example.com:65536"] {
             let connection = ServiceConnection(kind: .sonarr, name: "A", local: ServiceAddress(url: URL(string: address)!))
             #expect(throws: ConnectionStoreError.invalidAddress) { try store.save(connection, credentials: nil) }
             var linked = ServiceConnection(kind: .sonarr, name: "B")

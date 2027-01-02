@@ -114,9 +114,9 @@ public final class ConnectionStore: @unchecked Sendable {
     }
 
     private static func validURL(_ url: URL) -> Bool {
-        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
-              (try? AddressParser.bookmark(url.absoluteString)) != nil else { return false }
+        guard let parts = try? AddressParser.validatedComponents(url.absoluteString),
+              parts.scheme?.lowercased() == "http" || parts.scheme?.lowercased() == "https",
+              parts.query == nil, parts.fragment == nil else { return false }
         return true
     }
 
