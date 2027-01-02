@@ -25,6 +25,8 @@ public actor AddressRouter {
     public struct Route: Sendable {
         public let slot: AddressSlot
         public let transport: any ServiceTransport
+        fileprivate let id: UUID
+        fileprivate let generation: UUID
     }
 
     private struct Candidate: Sendable {
@@ -80,6 +82,7 @@ public actor AddressRouter {
                remembered.expires.map({ $0 > now() }) ?? true,
                let candidate = candidates.first(where: { $0.slot == remembered.route.slot }) {
                 if (try? SecretPolicy.check(candidate.address, sendsSecrets: true, tailscaleConnected: tailscaleConnected)) != nil {
+                    guard generation == epoch.current else { continue }
                     return remembered.route
                 }
                 self.remembered = nil
@@ -97,10 +100,11 @@ public actor AddressRouter {
             guard selection.expires.map({ $0 > now() }) ?? true else { continue }
             guard let candidate = candidates.first(where: { $0.slot == selection.route.slot }) else { throw ServiceError.unreachable }
             if (try? SecretPolicy.check(candidate.address, sendsSecrets: true, tailscaleConnected: tailscaleConnected)) == nil {
-                remembered = nil
+                drop(selection.route)
                 continue
             }
-            remembered = (selection.route, generation, selection.expires)
+            guard generation == epoch.current else { continue }
+            guard remembered?.route.id == selection.route.id else { continue }
             return selection.route
         }
         throw ServiceError.cancelled
@@ -167,10 +171,29 @@ public actor AddressRouter {
         for waiter in pending { waiter.resume(throwing: ServiceError.cancelled) }
     }
 
+    func drop(_ route: Route) {
+        if remembered?.route.id == route.id, remembered?.generation == route.generation {
+            remembered = nil
+        }
+    }
+
+    func alternate(to route: Route) async throws -> Route {
+        try Task.checkCancellation()
+        guard route.generation == epoch.current else { throw ServiceError.cancelled }
+        let selection = try await find(route.generation, excluding: route.slot)
+        try Task.checkCancellation()
+        guard route.generation == epoch.current,
+              selection.expires.map({ $0 > now() }) ?? true else { throw ServiceError.cancelled }
+        if remembered == nil {
+            remembered = (selection.route, route.generation, selection.expires)
+        }
+        return selection.route
+    }
+
     private enum Event: Sendable { case answer(Int, (any Error)?), waited }
 
-    private func find(_ generation: UUID) async throws -> Selection {
-        let choices = candidates.map { candidate in
+    private func find(_ generation: UUID, excluding: AddressSlot? = nil) async throws -> Selection {
+        let choices = candidates.filter { $0.slot != excluding }.map { candidate in
             (candidate, GuardedTransport(base: makeTransport(candidate.address),
                                          permit: RoutePermit(epoch: epoch, generation: generation)))
         }
@@ -199,7 +222,7 @@ public actor AddressRouter {
                     let expires = candidate.unencrypted ? now() + .seconds(5) : nil
                     let transport = EligibleTransport(base: choices[index].1, address: candidate.address,
                                                       expires: expires, now: now, tailscaleConnected: tailscaleConnected)
-                    return Selection(route: Route(slot: candidate.slot, transport: transport), expires: expires)
+                    return Selection(route: Route(slot: candidate.slot, transport: transport, id: UUID(), generation: generation), expires: expires)
                 case let .answer(_, error?):
                     finished += 1
                     errors.append(error)

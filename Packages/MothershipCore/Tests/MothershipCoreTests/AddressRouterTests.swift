@@ -190,3 +190,92 @@ extension AddressRouterTests {
         #expect(await gate.starts == 2)
     }
 }
+
+
+private actor DataFailureTransport: ServiceTransport {
+    private(set) var requests: [ServiceRequest] = []
+    func send(_ request: ServiceRequest) async throws -> ServiceResponse {
+        requests.append(request)
+        if request.path != "/identity" { throw ServiceError.unreachable }
+        return .init(status: 200, data: Data("ok".utf8))
+    }
+}
+
+extension AddressRouterTests {
+    @Test func unreachableReadUsesAndRemembersAlternate() async throws {
+        let local = DataFailureTransport(), second = RouterStub()
+        let home = ServiceAddress(url: URL(string: "https://home")!)
+        let connection = ServiceConnection(kind: .sonarr, name: "Test", local: home,
+                                           second: .init(url: URL(string: "https://away")!))
+        let subject = AddressRouter(connection: connection,
+                                    probe: IdentityProbe(path: "/identity") { $0.data == Data("ok".utf8) }) {
+            if $0 == home { return local }
+            return second
+        }
+        let transport = RoutedTransport(router: subject)
+        _ = try await transport.send(.init(path: "/data"))
+        #expect(await subject.inUse == .second)
+        _ = try await transport.send(.init(path: "/data"))
+        #expect(await local.requests.count == 2)
+        #expect(await second.requests.map(\.path) == ["/identity", "/data", "/data"])
+    }
+
+    @Test func unsafeAndLongRequestsAreNotReplayed() async throws {
+        for request in [ServiceRequest(method: "POST", path: "/data"),
+                        ServiceRequest(path: "/data", isAction: true),
+                        ServiceRequest(path: "/data", timeout: 16)] {
+            let local = DataFailureTransport(), second = RouterStub()
+            let home = ServiceAddress(url: URL(string: "https://home")!)
+            let connection = ServiceConnection(kind: .sonarr, name: "Test", local: home,
+                                               second: .init(url: URL(string: "https://away")!))
+            let subject = AddressRouter(connection: connection,
+                                        probe: IdentityProbe(path: "/identity") { $0.data == Data("ok".utf8) }) {
+                if $0 == home { return local }
+                return second
+            }
+            await #expect(throws: ServiceError.unreachable) { try await RoutedTransport(router: subject).send(request) }
+            #expect(await local.requests.count == 2)
+            #expect(await second.requests.isEmpty)
+            #expect(await subject.inUse == nil)
+        }
+    }
+}
+
+private actor GatedDataFailure: ServiceTransport {
+    private var started: CheckedContinuation<Void, Never>?
+    private var release: CheckedContinuation<Void, Never>?
+    private var isStarted = false
+    func waitForData() async {
+        if isStarted { return }
+        await withCheckedContinuation { started = $0 }
+    }
+    func fail() { release?.resume(); release = nil }
+    func send(_ request: ServiceRequest) async throws -> ServiceResponse {
+        if request.path == "/identity" { return .init(status: 200, data: Data("ok".utf8)) }
+        isStarted = true
+        started?.resume()
+        started = nil
+        await withCheckedContinuation { release = $0 }
+        throw ServiceError.unreachable
+    }
+}
+
+extension AddressRouterTests {
+    @Test func invalidationDuringFailureDoesNotReplay() async throws {
+        let local = GatedDataFailure(), second = RouterStub()
+        let home = ServiceAddress(url: URL(string: "https://home")!)
+        let connection = ServiceConnection(kind: .sonarr, name: "Test", local: home,
+                                           second: .init(url: URL(string: "https://away")!))
+        let subject = AddressRouter(connection: connection,
+                                    probe: IdentityProbe(path: "/identity") { $0.data == Data("ok".utf8) }) {
+            if $0 == home { return local }
+            return second
+        }
+        let task = Task { try await RoutedTransport(router: subject).send(.init(path: "/data")) }
+        await local.waitForData()
+        subject.invalidateNetwork()
+        await local.fail()
+        await #expect(throws: ServiceError.cancelled) { try await task.value }
+        #expect(await second.requests.isEmpty)
+    }
+}
