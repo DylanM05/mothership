@@ -168,4 +168,79 @@ private final class RecordingTransport: ServiceTransport, @unchecked Sendable {
             #expect(!String(reflecting: error).contains(sentinel))
         }
     }
+
+    private let testAddress = ServiceAddress(url: URL(string: "https://example.invalid/sonarr")!)
+
+    @Test func probeTransportSendsKeylessPingAndAcceptsStatusOK() async throws {
+        let transport = HTTPProbeTransport(address: testAddress) { request, _ in
+            #expect(request.url?.absoluteString == "https://example.invalid/sonarr/ping")
+            #expect(request.httpMethod == "GET")
+            #expect(request.httpBody == nil)
+            #expect(request.allHTTPHeaderFields?.isEmpty != false)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            #expect(request.value(forHTTPHeaderField: "X-Api-Key") == nil)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(#"{"status":"OK"}"#.utf8), response)
+        }
+        try await SonarrPing.check(using: transport)
+    }
+
+    @Test(arguments: [401, 403, 404, 500])
+    func probeTransportMapsErrorStatusesToUnexpectedResponse(status: Int) async {
+        let transport = HTTPProbeTransport(address: testAddress) { request, _ in
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+            return (Data(#"{"status":"OK"}"#.utf8), response)
+        }
+        await #expect(throws: SonarrPing.Failure.unexpectedResponse) {
+            try await SonarrPing.check(using: transport)
+        }
+    }
+
+    @Test func probeTransportMapsUnexpectedResponseAndOversizedBody() async {
+        let nonHTTP = HTTPProbeTransport(address: testAddress) { request, _ in
+            (Data(), URLResponse(url: request.url!, mimeType: nil, expectedContentLength: 0, textEncodingName: nil))
+        }
+        await #expect(throws: SonarrPing.Failure.unexpectedResponse) {
+            try await SonarrPing.check(using: nonHTTP)
+        }
+
+        let oversized = HTTPProbeTransport(address: testAddress) { request, _ in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(count: HTTPProbeTransport.bodyLimit + 1), response)
+        }
+        await #expect(throws: SonarrPing.Failure.unexpectedResponse) {
+            try await SonarrPing.check(using: oversized)
+        }
+    }
+
+    @Test func probeTransportPreservesOfflineAndCertificateErrors() async {
+        let cases: [(any Error & Sendable, ServiceError)] = [
+            (URLError(.cannotConnectToHost), .unreachable),
+            (ServiceError.certificateUntrusted(fingerprint: "sha256:test"), .certificateUntrusted(fingerprint: "sha256:test")),
+            (ServiceError.certificateChanged(old: "sha256:old", new: "sha256:new"), .certificateChanged(old: "sha256:old", new: "sha256:new"))
+        ]
+        for (error, expected) in cases {
+            let transport = HTTPProbeTransport(address: testAddress) { _, _ in throw error }
+            await #expect(throws: SonarrPing.Failure.transport(expected)) {
+                try await SonarrPing.check(using: transport)
+            }
+        }
+    }
+
+    @Test func checkPrefersCancellationOverProbeStatusError() async {
+        let transport = RecordingTransport { _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            throw HTTPProbeError.status(500)
+        }
+        let task = Task { () async -> SonarrPing.Failure? in
+            do {
+                try await SonarrPing.check(using: transport)
+                return nil
+            } catch {
+                return error as? SonarrPing.Failure
+            }
+        }
+        let failure = await task.value
+        #expect(failure == .transport(.cancelled))
+    }
 }

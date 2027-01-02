@@ -41,7 +41,12 @@ public enum SonarrPing {
             response = try await transport.send(request)
         } catch {
             if Task.isCancelled { throw .transport(.cancelled) }
-            throw .transport(ServiceError.transportFailure(error))
+            switch error as? HTTPProbeError {
+            case .status, .unexpectedResponse, .bodyTooLarge:
+                throw .unexpectedResponse
+            case .invalidRequest, nil:
+                throw .transport(ServiceError.transportFailure(error))
+            }
         }
         if Task.isCancelled { throw .transport(.cancelled) }
         guard matches(response) else {
