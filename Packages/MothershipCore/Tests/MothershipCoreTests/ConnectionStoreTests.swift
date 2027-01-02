@@ -14,12 +14,14 @@ private final class FakeKeychain: KeychainStoring, @unchecked Sendable {
         if fail { throw Failure.failed }
         items.removeValue(forKey: id)
     }
-    enum Failure: Error { case failed }
+    enum Failure: Error, Equatable { case failed }
 }
 
 struct ConnectionStoreTests {
     @Test func orderedCRUDAndBinding() throws {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         let keys = FakeKeychain()
         let store = ConnectionStore(defaults: defaults, keychain: keys)
         let a = ServiceConnection(kind: .sonarr, name: "A", local: ServiceAddress(url: URL(string: "https://example.com")!))
@@ -28,7 +30,7 @@ struct ConnectionStoreTests {
         try store.save(a, credentials: credentials)
         try store.save(b, credentials: nil)
         try store.reorder([b.id, b.id, UUID()])
-        #expect(store.all() == [b, a])
+        #expect(try store.all() == [b, a])
         var edited = a
         edited.local = ServiceAddress(url: URL(string: "https://other.example")!)
         try store.save(edited, credentials: nil)
@@ -38,33 +40,41 @@ struct ConnectionStoreTests {
         let text = String(decoding: bytes, as: UTF8.self)
         #expect(!text.contains("secret-key") && !text.contains("secret-header"))
         try store.delete(a.id)
-        #expect(store.all() == [b])
+        #expect(try store.all() == [b])
         #expect(try keys.load(for: a.id) == nil)
     }
 
     @Test func failuresPreserveExistingData() throws {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         let keys = FakeKeychain()
         let store = ConnectionStore(defaults: defaults, keychain: keys)
         let a = ServiceConnection(kind: .sonarr, name: "A")
         try store.save(a, credentials: nil)
         keys.fail = true
-        #expect(throws: (any Error).self) { try store.save(a, credentials: ServiceCredentials(secret: .apiKey("x"))) }
-        #expect(throws: (any Error).self) { try store.delete(a.id) }
-        #expect(store.all() == [a])
+        var changed = a
+        changed.name = "Changed"
+        #expect(throws: FakeKeychain.Failure.failed) { try store.save(changed, credentials: ServiceCredentials(secret: .apiKey("x"))) }
+        #expect(throws: FakeKeychain.Failure.failed) { try store.delete(a.id) }
+        #expect(try store.all() == [a])
         let bad = Data("broken".utf8)
         defaults.set(bad, forKey: "connections.v1")
+        #expect(throws: ConnectionStoreError.corruptStorage) { try store.all() }
         #expect(throws: ConnectionStoreError.corruptStorage) { try store.save(a, credentials: nil) }
         #expect(throws: ConnectionStoreError.corruptStorage) { try store.delete(a.id) }
         #expect(throws: ConnectionStoreError.corruptStorage) { try store.reorder([]) }
         #expect(defaults.data(forKey: "connections.v1") == bad)
         defaults.set(bad, forKey: "machines.v1")
+        #expect(throws: ConnectionStoreError.corruptStorage) { try store.machines() }
         #expect(throws: ConnectionStoreError.corruptStorage) { try store.saveMachines([]) }
         #expect(defaults.data(forKey: "machines.v1") == bad)
     }
 
     @Test func rejectsCredentialsInAddressesAndOverrides() throws {
-        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         let store = ConnectionStore(defaults: defaults, keychain: FakeKeychain())
         for address in ["https://user:password@example.com", "https://example.com/?token=secret", "https://example.com/#secret"] {
             let connection = ServiceConnection(kind: .sonarr, name: "A", local: ServiceAddress(url: URL(string: address)!))
@@ -78,6 +88,55 @@ struct ConnectionStoreTests {
         }
         let machine = Machine(name: "host", local: "example.com", second: nil)
         try store.saveMachines([machine])
-        #expect(store.machines() == [machine])
+        #expect(try store.machines() == [machine])
     }
+
+    @Test func rejectsInvalidMachineLinkValues() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ConnectionStore(defaults: defaults, keychain: FakeKeychain())
+        var connection = ServiceConnection(kind: .sonarr, name: "A")
+        for port in [0, -1, 65536] {
+            connection.link = MachineLink(machineID: UUID(), port: port)
+            #expect(throws: ConnectionStoreError.invalidAddress) { try store.save(connection, credentials: nil) }
+        }
+        var link = MachineLink(machineID: UUID(), port: 80)
+        link.path = "relative/path"
+        connection.link = link
+        #expect(throws: ConnectionStoreError.invalidAddress) { try store.save(connection, credentials: nil) }
+        link.path = "/valid"
+        link.ownLocal = "https://nas/a b"
+        connection.link = link
+        #expect(throws: ConnectionStoreError.invalidAddress) { try store.save(connection, credentials: nil) }
+        link.ownLocal = "https://nas/a%20b"
+        connection.link = link
+        try store.save(connection, credentials: nil)
+        #expect(try store.all() == [connection])
+    }
+
+    @Test func concurrentStoresPreserveUpdates() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let stores = (0..<64).map { _ in
+            ConnectionStore(defaults: UserDefaults(suiteName: suite)!, keychain: FakeKeychain())
+        }
+        let connections = (0..<64).map { ServiceConnection(kind: .sonarr, name: "\($0)") }
+        let errors = ConcurrentErrors()
+        DispatchQueue.concurrentPerform(iterations: connections.count) { index in
+            do { try stores[index].save(connections[index], credentials: nil) }
+            catch { errors.record(error) }
+        }
+        #expect(errors.isEmpty)
+        #expect(Set(try stores[0].all()) == Set(connections))
+    }
+
+}
+
+private final class ConcurrentErrors: @unchecked Sendable {
+    private let lock = NSLock()
+    private var errors: [any Error] = []
+    func record(_ error: any Error) { lock.withLock { errors.append(error) } }
+    var isEmpty: Bool { lock.withLock { errors.isEmpty } }
 }

@@ -11,18 +11,18 @@ public final class ConnectionStore: @unchecked Sendable {
     private static let machinesKey = "machines.v1"
     private let defaults: UserDefaults
     private let keychain: any KeychainStoring
-    private let lock = NSLock()
+    private static let lock = NSLock()
 
     public init(defaults: UserDefaults, keychain: any KeychainStoring) {
         self.defaults = defaults
         self.keychain = keychain
     }
 
-    public func all() -> [ServiceConnection] { lock.withLock { (try? read(Self.key)) ?? [] } }
+    public func all() throws -> [ServiceConnection] { try Self.lock.withLock { try read(Self.key) } }
 
     /// Passing nil credentials preserves the existing secret and its approved destinations.
     public func save(_ connection: ServiceConnection, credentials: ServiceCredentials?) throws {
-        try lock.withLock {
+        try Self.lock.withLock {
             var list: [ServiceConnection] = try read(Self.key)
             guard Self.valid(connection) else { throw ConnectionStoreError.invalidAddress }
             if let index = list.firstIndex(where: { $0.id == connection.id }) {
@@ -48,7 +48,7 @@ public final class ConnectionStore: @unchecked Sendable {
     }
 
     public func delete(_ id: UUID) throws {
-        try lock.withLock {
+        try Self.lock.withLock {
             let list: [ServiceConnection] = try read(Self.key)
             let data = try JSONEncoder().encode(list.filter { $0.id != id })
             try keychain.delete(for: id)
@@ -57,7 +57,7 @@ public final class ConnectionStore: @unchecked Sendable {
     }
 
     public func reorder(_ ids: [UUID]) throws {
-        try lock.withLock {
+        try Self.lock.withLock {
             let list: [ServiceConnection] = try read(Self.key)
             var seen = Set<UUID>()
             let moved = ids.compactMap { id -> ServiceConnection? in
@@ -68,10 +68,10 @@ public final class ConnectionStore: @unchecked Sendable {
         }
     }
 
-    public func machines() -> [Machine] { lock.withLock { (try? read(Self.machinesKey)) ?? [] } }
+    public func machines() throws -> [Machine] { try Self.lock.withLock { try read(Self.machinesKey) } }
 
     public func saveMachines(_ machines: [Machine]) throws {
-        try lock.withLock {
+        try Self.lock.withLock {
             let _: [Machine] = try read(Self.machinesKey)
             guard machines.allSatisfy({ Self.validHost($0.local) && Self.validHost($0.second) }) else {
                 throw ConnectionStoreError.invalidAddress
@@ -109,9 +109,11 @@ public final class ConnectionStore: @unchecked Sendable {
     private static func valid(_ connection: ServiceConnection) -> Bool {
         guard [connection.local, connection.second].compactMap({ $0 }).allSatisfy({ validURL($0.url) }) else { return false }
         guard let link = connection.link else { return true }
-        guard !link.path.contains("?") && !link.path.contains("#") && !link.path.contains("@") else { return false }
+        guard (1...65535).contains(link.port),
+              link.path.isEmpty || link.path.hasPrefix("/"),
+              !link.path.contains("?"), !link.path.contains("#"), !link.path.contains("@") else { return false }
         return [link.ownLocal, link.ownSecond].compactMap { $0 }.allSatisfy {
-            $0.isEmpty || (URL(string: $0).map(validURL) ?? false)
+            $0.isEmpty || (URL(string: $0, encodingInvalidCharacters: false).map(validURL) ?? false)
         }
     }
 }
