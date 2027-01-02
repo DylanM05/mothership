@@ -353,3 +353,84 @@ extension AddressRouterTests {
         #expect(await second.requests.isEmpty)
     }
 }
+
+private actor ProbeExchangeCounter {
+    private(set) var requests: [URLRequest] = []
+    func record(_ request: URLRequest) { requests.append(request) }
+}
+
+private func httpProbeRouter(local localExchange: @escaping HTTPProbeTransport.Exchange,
+                             second secondExchange: (@Sendable (URLRequest, HTTPTaskGuard) async throws -> (Data, URLResponse))? = nil,
+                             probePath: String = "/identity",
+                             matches: @escaping @Sendable (ServiceResponse) -> Bool = { $0.data == Data("ok".utf8) }) -> AddressRouter {
+    let home = ServiceAddress(url: URL(string: "https://home.invalid")!)
+    let away = secondExchange.map { _ in ServiceAddress(url: URL(string: "https://away.invalid")!) }
+    let connection = ServiceConnection(kind: .sonarr, name: "Test", local: home, second: away)
+    return AddressRouter(connection: connection, probe: IdentityProbe(path: probePath, matches: matches),
+                         tailscaleConnected: { true }, headStart: .seconds(1)) { address in
+        HTTPProbeTransport(address: address, tailscaleConnected: { true },
+                           exchange: address == home ? localExchange : (secondExchange ?? localExchange))
+    }
+}
+
+extension AddressRouterTests {
+    @Test func aStrangersErrorPageIsNotTheService() async {
+        for status in [401, 403, 404, 500] {
+            let localCalls = ProbeExchangeCounter(), secondCalls = ProbeExchangeCounter()
+            let subject = httpProbeRouter(local: { request, _ in
+                await localCalls.record(request)
+                return (Data("stranger".utf8),
+                        HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            }, second: { request, _ in
+                await secondCalls.record(request)
+                throw URLError(.timedOut)
+            })
+            await #expect(throws: AddressRouterError.identityMismatch) { try await subject.resolve() }
+            for calls in [localCalls, secondCalls] {
+                let recorded = await calls.requests
+                #expect(recorded.count == 1)
+                let request = recorded.first
+                #expect(request?.httpMethod == "GET")
+                #expect(request?.httpBody == nil)
+                #expect(request?.value(forHTTPHeaderField: "Authorization") == nil)
+            }
+        }
+    }
+
+    @Test func unexpectedResponseAndOversizedBodyAreIdentityMismatch() async {
+        let nonHTTP = httpProbeRouter(local: { request, _ in
+            (Data(), URLResponse(url: request.url!, mimeType: nil, expectedContentLength: 0, textEncodingName: nil))
+        })
+        await #expect(throws: AddressRouterError.identityMismatch) { try await nonHTTP.resolve() }
+
+        let oversized = httpProbeRouter(local: { request, _ in
+            (Data(count: HTTPProbeTransport.bodyLimit + 1),
+             HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        })
+        await #expect(throws: AddressRouterError.identityMismatch) { try await oversized.resolve() }
+
+        let invalid = httpProbeRouter(local: { _, _ in
+            Issue.record("Unexpected exchange")
+            throw CancellationError()
+        }, probePath: "invalid://")
+        await #expect(throws: ServiceError.unreachable) { try await invalid.resolve() }
+    }
+
+    @Test func certificateErrorsOutrankIdentityMismatch() async {
+        let subject = httpProbeRouter(local: { request, _ in
+            (Data("stranger".utf8),
+             HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!)
+        }, second: { _, _ in
+            throw ServiceError.certificateUntrusted(fingerprint: "abc")
+        })
+        await #expect(throws: ServiceError.certificateUntrusted(fingerprint: "abc")) { try await subject.resolve() }
+
+        let changed = httpProbeRouter(local: { request, _ in
+            (Data("stranger".utf8),
+             HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: nil)!)
+        }, second: { _, _ in
+            throw ServiceError.certificateChanged(old: "old", new: "new")
+        })
+        await #expect(throws: ServiceError.certificateChanged(old: "old", new: "new")) { try await changed.resolve() }
+    }
+}
