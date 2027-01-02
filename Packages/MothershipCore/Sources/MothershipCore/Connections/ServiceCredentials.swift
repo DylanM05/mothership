@@ -85,8 +85,27 @@ extension ServiceCredentials: CustomStringConvertible, CustomDebugStringConverti
         for (name, value) in customHeaders where ["authorization", "proxy-authorization"].contains(name.lowercased()) {
             if let token = Self.authorizationToken(value) { secrets.append(token) }
         }
-        return secrets.filter { !$0.isEmpty }.sorted { $0.count > $1.count }
-            .reduce(text) { $0.replacingOccurrences(of: $1, with: "•••") }
+        let values = Array(Set(secrets.filter { !$0.isEmpty }))
+        var matches = values.compactMap { value in text.range(of: value).map { (value, $0) } }
+        guard !matches.isEmpty else { return text }
+        var result = ""
+        var cursor = text.startIndex
+        while let index = matches.indices.min(by: { matches[$0].1.lowerBound < matches[$1].1.lowerBound }) {
+            let (value, match) = matches[index]
+            if match.lowerBound >= cursor {
+                result.append(contentsOf: text[cursor..<match.lowerBound])
+                result.append("•••")
+            }
+            cursor = max(cursor, match.upperBound)
+            let next = text.unicodeScalars.index(after: match.lowerBound)
+            if next < text.endIndex, let range = text.range(of: value, range: next..<text.endIndex) {
+                matches[index] = (value, range)
+            } else {
+                matches.remove(at: index)
+            }
+        }
+        result.append(contentsOf: text[cursor...])
+        return result
     }
 }
 
