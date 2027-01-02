@@ -176,7 +176,7 @@ private final class RecordingTransport: ServiceTransport, @unchecked Sendable {
             #expect(request.url?.absoluteString == "https://example.invalid/sonarr/ping")
             #expect(request.httpMethod == "GET")
             #expect(request.httpBody == nil)
-            #expect(request.allHTTPHeaderFields?.isEmpty != false)
+            #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
             #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
             #expect(request.value(forHTTPHeaderField: "X-Api-Key") == nil)
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
