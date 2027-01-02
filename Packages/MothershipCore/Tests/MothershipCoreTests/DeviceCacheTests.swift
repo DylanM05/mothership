@@ -62,28 +62,47 @@ struct DeviceCacheTests {
         #expect(!FileManager.default.fileExists(atPath: outside.appending(path: "item").path))
     }
 
-    @Test func trimUsesAccessTimeAndPeriodicWrites() async throws {
+    @Test func restartedCacheCountsExistingFilesAndEvictsLeastRecentlyUsed() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let cache = DeviceCache(root: root, limit: 200)
         let blob = Data(repeating: 1, count: 100)
-        for name in ["one", "two", "three"] {
-            try await cache.storeData(blob, name: name, connection: a)
-        }
+        let first = DeviceCache(root: root, limit: 200)
+        try await first.storeData(blob, name: "one", connection: a)
+        try await first.storeData(blob, name: "two", connection: a)
         let folder = root.appending(path: a.uuidString)
-        for (index, name) in ["one", "two", "three"].enumerated() {
-            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(index + 1))], ofItemAtPath: folder.appending(path: name).path)
-        }
-        #expect(await cache.data("one", connection: a) == blob)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: folder.appending(path: "one").path)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2)], ofItemAtPath: folder.appending(path: "two").path)
         let unrelated = root.appending(path: "unrelated")
         try Data([7]).write(to: unrelated)
-        await cache.trim()
-        #expect(try Data(contentsOf: unrelated) == Data([7]))
-        #expect(await cache.data("two", connection: a) == nil)
-        #expect(await cache.data("one", connection: a) == blob)
-        #expect(await cache.data("three", connection: a) == blob)
 
-        let periodic = DeviceCache(root: root.appending(path: "periodic"), limit: 0)
-        for _ in 0..<100 { try await periodic.storeData(blob, name: "item", connection: b) }
-        #expect(await periodic.data("item", connection: b) == nil)
+        let restarted = DeviceCache(root: root, limit: 200)
+        try await restarted.storeData(blob, name: "three", connection: b)
+        #expect(await restarted.data("one", connection: a) == nil)
+        #expect(await restarted.data("two", connection: a) == blob)
+        #expect(await restarted.data("three", connection: b) == blob)
+        #expect(try Data(contentsOf: unrelated) == Data([7]))
     }
+
+    @Test func oversizedReplacementPreservesExistingData() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = DeviceCache(root: root, limit: 2)
+        try await cache.storeData(Data([1, 2]), name: "item", connection: a)
+        await #expect(throws: DeviceCache.CacheError.unavailable) {
+            try await cache.storeData(Data([3, 4, 5]), name: "item", connection: a)
+        }
+        #expect(await cache.data("item", connection: a) == Data([1, 2]))
+    }
+    @Test func corruptTypedLoadDoesNotRefreshRecency() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = DeviceCache(root: root, limit: 2)
+        try await cache.storeData(Data("x".utf8), name: "bad", connection: a)
+        try await cache.storeData(Data("1".utf8), name: "good", connection: a)
+        let folder = root.appending(path: a.uuidString)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: folder.appending(path: "bad").path)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2)], ofItemAtPath: folder.appending(path: "good").path)
+        #expect(await cache.load(Int.self, name: "bad", connection: a) == nil)
+        try await cache.storeData(Data("2".utf8), name: "new", connection: a)
+        #expect(await cache.data("bad", connection: a) == nil)
+        #expect(await cache.load(Int.self, name: "good", connection: a) == 1)
+    }
+
 }
