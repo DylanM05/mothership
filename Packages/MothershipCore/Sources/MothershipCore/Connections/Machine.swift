@@ -263,17 +263,17 @@ public struct MachineLinkFormEvaluation: Equatable, Sendable {
             )
         }
 
-        let localHostProblem = localHostEmpty ? nil : validate {
+        let localHostProblem = localHostEmpty ? nil : validate { () throws(AddressProblem) -> Void in
             _ = try Machine(id: machineID, localInput: localHost, secondInput: "")
         }
-        let remoteHostProblem = remoteHostEmpty ? nil : validate {
+        let remoteHostProblem = remoteHostEmpty ? nil : validate { () throws(AddressProblem) -> Void in
             _ = try Machine(id: machineID, localInput: "", secondInput: remoteHost)
         }
 
-        let portProblem = validate {
+        let portProblem = validate { () throws(AddressProblem) -> Void in
             _ = try MachineLink(machineID: machineID, portInput: portInput)
         }
-        let pathProblem = portProblem == nil ? validate {
+        let pathProblem = portProblem == nil ? validate { () throws(AddressProblem) -> Void in
             _ = try MachineLink(machineID: machineID, portInput: portInput, usesHTTPS: usesHTTPS, path: basePath)
         } : nil
 
@@ -319,7 +319,7 @@ public struct MachineLinkFormEvaluation: Equatable, Sendable {
               !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
-        return validate {
+        return validate { () throws(AddressProblem) -> Void in
             _ = try MachineLink(
                 machineID: machineID,
                 portInput: portInput,
